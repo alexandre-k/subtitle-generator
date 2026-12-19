@@ -1,0 +1,787 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>subs-rs Studio</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'success': '#15803D',
+        'on-success': '#FFFFFF',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'light-primary': '#903F00',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#B45309',
+        'light-on-primary-container': '#FFF1EB',
+        'light-secondary': '#006A63',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#99EFE5',
+        'light-on-secondary-container': '#006F67',
+        'light-tertiary': '#005998',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#0072C0',
+        'light-on-tertiary-container': '#EEF3FF',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FBF9F6',
+        'light-on-background': '#1B1C1A',
+        'light-surface': '#FBF9F6',
+        'light-surface-dim': '#DBDAD7',
+        'light-surface-bright': '#FBF9F6',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F5F3F0',
+        'light-surface-container': '#EFEEEB',
+        'light-surface-container-high': '#EAE8E5',
+        'light-surface-container-highest': '#E4E2DF',
+        'light-on-surface': '#1B1C1A',
+        'light-surface-variant': '#FADDCE',
+        'light-on-surface-variant': '#564338',
+        'light-outline': '#897267',
+        'light-outline-variant': '#DDC1B3',
+        'light-inverse-surface': '#30312F',
+        'light-inverse-on-surface': '#F2F0ED',
+        'light-inverse-primary': '#FFB68E',
+        'dark-primary': '#FFB68E',
+        'dark-on-primary': '#532200',
+        'dark-primary-container': '#B45309',
+        'dark-on-primary-container': '#FFF1EB',
+        'dark-secondary': '#80D5CB',
+        'dark-on-secondary': '#003733',
+        'dark-secondary-container': '#007068',
+        'dark-on-secondary-container': '#9AF0E5',
+        'dark-tertiary': '#9FCAFF',
+        'dark-on-tertiary': '#003259',
+        'dark-tertiary-container': '#0072C0',
+        'dark-on-tertiary-container': '#EEF3FF',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#131412',
+        'dark-on-background': '#E4E2DF',
+        'dark-surface': '#131412',
+        'dark-surface-dim': '#131412',
+        'dark-surface-bright': '#393938',
+        'dark-surface-container-lowest': '#0E0E0D',
+        'dark-surface-container-low': '#1B1C1A',
+        'dark-surface-container': '#1F201E',
+        'dark-surface-container-high': '#2A2A28',
+        'dark-surface-container-highest': '#343533',
+        'dark-on-surface': '#E4E2DF',
+        'dark-surface-variant': '#564338',
+        'dark-on-surface-variant': '#DDC1B3',
+        'dark-outline': '#A48C7F',
+        'dark-outline-variant': '#564338',
+        'dark-inverse-surface': '#E4E2DF',
+        'dark-inverse-on-surface': '#30312F',
+        'dark-inverse-primary': '#9B4500',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface text-light-on-surface font-body antialiased selection:bg-light-surface-variant selection:text-light-on-surface">
+  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Desktop App Top Bar -->
+    <header class="sticky top-0 z-20 bg-light-surface-container-low border-b border-light-outline-variant px-gutter-lg py-3 flex items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-md">
+        <div class="w-8 h-8 rounded bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">subtitles</span>
+        </div>
+        <div class="flex items-baseline gap-gutter-sm">
+          <h1 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">subs-rs</h1>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Whisper + LLM subtitle generator</span>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-gutter-sm">
+        <!-- Hardware Status Pill -->
+        <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-secondary-container text-light-on-secondary-container">
+          <span class="material-symbols-outlined text-[15px]" aria-hidden="true">memory</span>
+          <span id="hw-badge-text" data-design-text-token="label-sm" class="font-label text-label-sm">CUDA GPU • large-v3-turbo-q5_0</span>
+        </div>
+
+        <!-- Stage Preview Switcher -->
+        <div class="inline-flex items-center rounded bg-light-surface-container border border-light-outline-variant p-0.5" role="group" aria-label="Job state preview">
+          <button type="button" data-stage-btn="ready" class="px-2.5 py-1 rounded-sm font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Setup</span>
+          </button>
+          <button type="button" data-stage-btn="running" class="px-2.5 py-1 rounded-sm font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Running</span>
+          </button>
+          <button type="button" data-stage-btn="done" class="px-2.5 py-1 rounded-sm font-label text-label-sm bg-light-surface-container-lowest text-light-on-surface transition-colors duration-state-change">
+            <span data-design-text-token="label-sm">Completed</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Two-Column Desktop Workbench -->
+    <main class="flex-1 grid grid-cols-1 lg:grid-cols-[420px_1fr] items-start">
+
+      <!-- Left Inspector Rail: Source, Essential Options, Advanced Drawer, Progress -->
+      <aside class="bg-light-surface-container-low border-b lg:border-b-0 lg:border-r border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-lg lg:min-h-[1024px]" data-stitch-vh="lg:min-h-[1024px]===lg:min-h-screen">
+
+        <!-- Media Input Card -->
+        <section class="flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between gap-gutter-sm">
+            <h2 data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant uppercase">Input media</h2>
+            <button id="swap-input-btn" type="button" class="font-label text-label-sm text-light-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary rounded-sm">
+              <span data-design-text-token="label-sm">Switch to .srt file</span>
+            </button>
+          </div>
+
+          <!-- COMPONENT: card-interactive-2 -->
+          <div id="media-dropzone" role="button" tabindex="0" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="w-full rounded-md bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex items-start gap-gutter-md hover:border-light-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change ease-state-change cursor-pointer">
+            <div class="w-10 h-10 rounded bg-light-surface-variant text-light-on-surface-variant flex items-center justify-center shrink-0">
+              <span id="media-icon" class="material-symbols-outlined text-[20px]" aria-hidden="true">movie</span>
+            </div>
+            <div class="min-w-0 flex-1 flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between gap-gutter-sm">
+                <h3 id="media-filename" data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface break-all">midnight_train_4k.mkv</h3>
+              </div>
+              <p id="media-meta" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">48.2 min • 16 kHz mono decode • 2.4 GB</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Essential Controls -->
+        <section class="flex flex-col gap-gutter-md">
+          <h2 data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant uppercase">Subtitle settings</h2>
+
+          <div class="grid grid-cols-2 gap-gutter-md">
+            <!-- COMPONENT: select-native -->
+            <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Spoken language</span>
+              <select id="spoken-lang" class="w-full rounded bg-light-surface-container-lowest border border-light-outline-variant px-3 py-2 font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none transition-colors duration-state-change">
+                <option value="auto" selected>Auto-detect</option>
+                <option value="ja">Japanese (ja)</option>
+                <option value="en">English (en)</option>
+                <option value="es">Spanish (es)</option>
+                <option value="th">Thai (th)</option>
+              </select>
+            </label>
+
+            <!-- COMPONENT: select-native -->
+            <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Output mode</span>
+              <select id="output-mode" class="w-full rounded bg-light-surface-container-lowest border border-light-outline-variant px-3 py-2 font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none transition-colors duration-state-change">
+                <option value="source">Original .srt</option>
+                <option value="whisper-en">Whisper English</option>
+                <option value="llm" selected>LLM Translate</option>
+              </select>
+            </label>
+          </div>
+
+          <div id="target-lang-row" class="grid grid-cols-1 gap-gutter-xs">
+            <!-- COMPONENT: select-native -->
+            <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Translate to (--to)</span>
+              <select id="target-lang" class="w-full rounded bg-light-surface-container-lowest border border-light-outline-variant px-3 py-2 font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none transition-colors duration-state-change">
+                <option value="en" selected>English (en) — 42 chars/line</option>
+                <option value="ja">Japanese (ja) — 22 chars/line</option>
+                <option value="fr">French (fr) — 42 chars/line</option>
+                <option value="es">Spanish (es) — 42 chars/line</option>
+                <option value="zh">Chinese (zh) — 22 chars/line</option>
+              </select>
+            </label>
+          </div>
+        </section>
+
+        <!-- LLM Translation & Shortening Config -->
+        <!-- COMPONENT: card-elevated -->
+        <section id="llm-config-section" data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+          <header class="flex items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">translate</span>
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">LLM translation &amp; shortening</h2>
+            </div>
+            <span data-design-text-token="label-sm" class="px-2 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm">llama-swap</span>
+          </header>
+
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <!-- COMPONENT: select-native -->
+            <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Translation model</span>
+              <select id="llm-model" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-2.5 py-1.5 font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
+                <option value>auto-pick</option>
+                <option value="plamo3-8b" selected>plamo3-8b</option>
+                <option value="plamo3-2b">plamo3-2b</option>
+                <option value="hy-mt2-7b">hy-mt2-7b</option>
+                <option value="hy-mt2-1.8b-q4_k_m">hy-mt2-1.8b</option>
+                <option value="qwen3.5-4b-q4_k_m">qwen3.5-4b</option>
+                <option value="gemma-4-e2b-it-q4_k_m">gemma-4-e2b</option>
+              </select>
+            </label>
+
+            <!-- COMPONENT: select-native -->
+            <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Shorten model</span>
+              <select id="shorten-model" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-2.5 py-1.5 font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
+                <option value selected>auto-pick</option>
+                <option value="qwen3.5-4b-q4_k_m">qwen3.5-4b</option>
+                <option value="gemma-4-e2b-it-q4_k_m">gemma-4-e2b</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="grid grid-cols-[1fr_110px] gap-gutter-sm items-end">
+            <label class="inline-flex items-center gap-gutter-sm py-1.5 cursor-pointer">
+              <input id="flag-shorten" type="checkbox" checked class="rounded-sm border-light-outline text-light-primary focus:ring-light-primary">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface">Shorten for reading speed</span>
+            </label>
+
+            <!-- COMPONENT: input-field-text -->
+            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Max chars</span>
+              <input id="max-chars" type="number" value="42" min="12" max="80" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-2.5 py-1.5 font-mono text-mono-sm text-light-on-surface tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
+            </label>
+          </div>
+
+          <div class="grid grid-cols-1 gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant">
+            <!-- COMPONENT: input-field-text -->
+            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Server URL (--llm-url)</span>
+              <input id="llm-url" type="text" value="http://127.0.0.1:9931/v1" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-3 py-1.5 font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
+            </label>
+
+            <!-- COMPONENT: input-field-text -->
+            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">API key (--llm-key, optional)</span>
+              <input id="llm-key" type="password" placeholder="Uses $OPENAI_API_KEY or ~/llm/api-key" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-3 py-1.5 font-body text-body-sm text-light-on-surface placeholder:text-light-on-surface-variant focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
+            </label>
+          </div>
+        </section>
+
+        <!-- Collapsible Advanced CLI Options -->
+        <section class="rounded-md bg-light-surface-container border border-light-outline-variant">
+          <button id="advanced-toggle" type="button" aria-expanded="false" aria-controls="advanced-panel" class="w-full px-gutter-md py-3 flex items-center justify-between gap-gutter-sm text-left hover:bg-light-surface-container-high rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant" aria-hidden="true">tune</span>
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Whisper &amp; output options</span>
+            </div>
+            <span id="advanced-chevron" class="material-symbols-outlined text-[18px] text-light-on-surface-variant transition-transform duration-surface-enter" aria-hidden="true">expand_more</span>
+          </button>
+
+          <div id="advanced-panel" hidden class="px-gutter-md pb-gutter-md pt-gutter-sm border-t border-light-outline-variant flex flex-col gap-gutter-md">
+            <!-- COMPONENT: input-field-text -->
+            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Whisper model (--model)</span>
+              <input id="whisper-model" type="text" value="~/.cache/whisper-cpp/ggml-large-v3-turbo-q5_0.bin" class="w-full rounded bg-light-surface-container-lowest border border-light-outline-variant px-3 py-1.5 font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
+            </label>
+
+            <!-- COMPONENT: input-field-text -->
+            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Output .srt path (--out)</span>
+              <input id="out-path" type="text" placeholder="Default: next to input media" class="w-full rounded bg-light-surface-container-lowest border border-light-outline-variant px-3 py-1.5 font-mono text-mono-sm text-light-on-surface placeholder:text-light-on-surface-variant focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
+            </label>
+
+            <label class="inline-flex items-center gap-gutter-sm cursor-pointer">
+              <input id="flag-cpu" type="checkbox" class="rounded-sm border-light-outline text-light-primary focus:ring-light-primary">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface">Force Whisper on CPU (--cpu)</span>
+            </label>
+          </div>
+        </section>
+
+        <!-- Primary Action + CLI Preview -->
+        <section class="flex flex-col gap-gutter-sm">
+          <!-- COMPONENT: button-with-icon -->
+          <button id="run-job-btn" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-3 rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2 active:scale-[0.99] transition-colors duration-state-change ease-state-change">
+            <span id="run-btn-icon" class="material-symbols-outlined text-[18px]" aria-hidden="true">play_arrow</span>
+            <span id="run-btn-label" data-design-text-token="label-lg">Generate subtitles</span>
+          </button>
+
+          <div class="rounded bg-light-surface-container px-3 py-2 border border-light-outline-variant">
+            <p id="cli-preview" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant break-all">subs-rs midnight_train_4k.mkv --to en --llm-model plamo3-8b</p>
+          </div>
+        </section>
+
+        <!-- Live Pipeline Progress -->
+        <!-- COMPONENT: card-elevated -->
+        <article id="progress-card" data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="w-full rounded-md bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-md">
+          <header class="flex items-center justify-between gap-gutter-sm">
+            <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Pipeline status</h3>
+            <span id="pipeline-badge" data-design-text-token="label-sm" class="px-2.5 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm">Completed</span>
+          </header>
+
+          <!-- Progress Bar -->
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span id="progress-label" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface">642 subtitles • source &#39;ja&#39;</span>
+              <span id="progress-pct" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface tabular-nums">100%</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-light-surface-container-high overflow-hidden">
+              <div id="progress-bar" class="h-full rounded-full bg-light-secondary transition-all duration-surface-enter" style="width: 100%;"></div>
+            </div>
+          </div>
+
+          <!-- 3-Stage Breakdown -->
+          <ol class="flex flex-col gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant">
+            <li id="step-ffmpeg" class="flex items-start justify-between gap-gutter-sm">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-[16px] text-light-secondary" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface">ffmpeg audio decode</span>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">16 kHz mono</span>
+            </li>
+            <li id="step-whisper" class="flex items-start justify-between gap-gutter-sm">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-[16px] text-light-secondary" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface">Whisper transcription</span>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">18.4x real time</span>
+            </li>
+            <li id="step-llm" class="flex items-start justify-between gap-gutter-sm">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-[16px] text-light-secondary" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface">llama-swap translate &amp; shorten</span>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">plamo3-8b</span>
+            </li>
+          </ol>
+        </article>
+      </aside>
+
+      <!-- Right Pane: Subtitle Preview & Export -->
+      <section class="p-gutter-lg lg:p-gutter-xl flex flex-col gap-gutter-lg">
+
+        <!-- Output Summary & Export Bar -->
+        <div class="rounded-md bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[20px] text-light-secondary" aria-hidden="true">description</span>
+              <h2 id="output-filename" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">midnight_train_4k.en.srt</h2>
+            </div>
+            <p id="output-summary" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">642 cues • Detected language: ja • Max 42 chars/line, 2 lines</p>
+          </div>
+
+          <div class="flex items-center gap-gutter-sm">
+            <!-- COMPONENT: button-secondary -->
+            <button id="copy-srt-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-2 rounded bg-light-surface-container-low text-light-on-surface border border-light-outline-variant font-label text-label-md hover:bg-light-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">content_copy</span>
+              <span id="copy-srt-label" data-design-text-token="label-md">Copy .srt</span>
+            </button>
+
+            <!-- COMPONENT: button-primary -->
+            <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-2 rounded bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">folder_open</span>
+              <span data-design-text-token="label-md">Open .srt folder</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Cue Filter & Bilingual Toggle Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <!-- COMPONENT: input-field-icon -->
+          <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="flex-1 min-w-[240px] max-w-md">
+            <span class="sr-only">Filter subtitle cues</span>
+            <div class="relative flex items-center">
+              <span class="material-symbols-outlined text-light-on-surface-variant text-[18px] absolute left-3 pointer-events-none" aria-hidden="true">search</span>
+              <input id="cue-search" type="search" placeholder="Filter dialogue or timecode..." class="w-full rounded bg-light-surface-container-lowest border border-light-outline-variant pl-9 pr-gutter-md py-2 font-body text-body-sm text-light-on-surface placeholder:text-light-on-surface-variant focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none transition-colors duration-state-change">
+            </div>
+          </label>
+
+          <label class="inline-flex items-center gap-gutter-sm cursor-pointer select-none px-3 py-2 rounded bg-light-surface-container-low border border-light-outline-variant">
+            <input id="toggle-bilingual" type="checkbox" checked class="rounded-sm border-light-outline text-light-primary focus:ring-light-primary">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Show source dialogue (ja)</span>
+          </label>
+        </div>
+
+        <!-- Subtitle Cue Feed -->
+        <div id="cue-list" class="flex flex-col gap-gutter-sm">
+          <!-- Populated cleanly via JS -->
+        </div>
+
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const SAMPLE_CUES = [
+      {
+        index: 1,
+        start: "00:01:12,400",
+        end: "00:01:15,850",
+        duration: "3.4s",
+        source: "終電まであと五分しかない。",
+        text: "Only five minutes left\nuntil the last train.",
+        shortened: false
+      },
+      {
+        index: 2,
+        start: "00:01:16,100",
+        end: "00:01:19,600",
+        duration: "3.5s",
+        source: "駅の北口で待っているから、急いで。",
+        text: "I'm waiting at the north exit,\nso hurry.",
+        shortened: true
+      },
+      {
+        index: 3,
+        start: "00:01:20,250",
+        end: "00:01:23,400",
+        duration: "3.1s",
+        source: "雨足が強くなってきたね。",
+        text: "The rain is picking up.",
+        shortened: false
+      },
+      {
+        index: 4,
+        start: "00:01:24,050",
+        end: "00:01:28,150",
+        duration: "4.1s",
+        source: "傘を忘れてしまったから、少し走らないと濡れてしまう。",
+        text: "I forgot my umbrella.\nWe'll have to run for it.",
+        shortened: true
+      },
+      {
+        index: 5,
+        start: "00:01:29,000",
+        end: "00:01:32,450",
+        duration: "3.4s",
+        source: "改札の向こうにベンチが見えるでしょう？",
+        text: "See that bench past\nthe ticket gate?",
+        shortened: false
+      },
+      {
+        index: 6,
+        start: "00:01:33,120",
+        end: "00:01:36,900",
+        duration: "3.8s",
+        source: "あそこで荷物を整理してから帰ろう。",
+        text: "Let's sort our bags there\nbefore heading home.",
+        shortened: true
+      }
+    ];
+
+    const state = {
+      isSrtInput: false,
+      stage: "done",
+      showBilingual: true,
+      query: ""
+    };
+
+    const cueListEl = document.getElementById("cue-list");
+    const cliPreviewEl = document.getElementById("cli-preview");
+    const spokenLangEl = document.getElementById("spoken-lang");
+    const outputModeEl = document.getElementById("output-mode");
+    const targetLangEl = document.getElementById("target-lang");
+    const targetLangRowEl = document.getElementById("target-lang-row");
+    const llmConfigSectionEl = document.getElementById("llm-config-section");
+    const llmModelEl = document.getElementById("llm-model");
+    const shortenModelEl = document.getElementById("shorten-model");
+    const shortenFlagEl = document.getElementById("flag-shorten");
+    const llmUrlEl = document.getElementById("llm-url");
+    const llmKeyEl = document.getElementById("llm-key");
+    const outPathEl = document.getElementById("out-path");
+    const maxCharsEl = document.getElementById("max-chars");
+    const cpuEl = document.getElementById("flag-cpu");
+    const hwBadgeEl = document.getElementById("hw-badge-text");
+    const outputFilenameEl = document.getElementById("output-filename");
+
+    function updateCliPreview() {
+      const file = state.isSrtInput ? "midnight_train_4k.srt" : "midnight_train_4k.mkv";
+      const parts = ["subs-rs", file];
+      if (spokenLangEl.value !== "auto") {
+        parts.push("--lang", spokenLangEl.value);
+      }
+      if (outputModeEl.value === "whisper-en" && !state.isSrtInput) {
+        parts.push("--translate");
+      } else if (outputModeEl.value === "llm") {
+        parts.push("--to", targetLangEl.value);
+        if (llmModelEl.value) parts.push("--llm-model", llmModelEl.value);
+        if (shortenModelEl.value) parts.push("--shorten-model", shortenModelEl.value);
+        if (!shortenFlagEl.checked) parts.push("--no-shorten");
+        if (llmUrlEl.value.trim() && llmUrlEl.value.trim() !== "http://127.0.0.1:9931/v1") {
+          parts.push("--llm-url", llmUrlEl.value.trim());
+        }
+        if (llmKeyEl.value.trim()) parts.push("--llm-key", "••••");
+      }
+      const defaultMax = (outputModeEl.value === "llm" && (targetLangEl.value === "ja" || targetLangEl.value === "zh")) ? 22 : 42;
+      if (Number(maxCharsEl.value) !== defaultMax) {
+        parts.push("--max-chars", maxCharsEl.value);
+      }
+      if (outPathEl.value.trim()) {
+        parts.push("--out", outPathEl.value.trim());
+      }
+      if (cpuEl.checked && !state.isSrtInput) {
+        parts.push("--cpu");
+      }
+      cliPreviewEl.textContent = parts.join(" ");
+
+      const base = "midnight_train_4k";
+      if (outputModeEl.value === "llm") {
+        outputFilenameEl.textContent = `${base}.${targetLangEl.value}.srt`;
+      } else if (outputModeEl.value === "whisper-en") {
+        outputFilenameEl.textContent = `${base}.en.srt`;
+      } else {
+        outputFilenameEl.textContent = `${base}.srt`;
+      }
+
+      hwBadgeEl.textContent = cpuEl.checked
+        ? "CPU Mode • large-v3-turbo-q5_0"
+        : "CUDA GPU • large-v3-turbo-q5_0";
+    }
+
+    function renderCues() {
+      const q = state.query.trim().toLowerCase();
+      const filtered = SAMPLE_CUES.filter(c =>
+        !q ||
+        c.text.toLowerCase().includes(q) ||
+        c.source.toLowerCase().includes(q) ||
+        c.start.includes(q)
+      );
+
+      cueListEl.innerHTML = "";
+      if (filtered.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "rounded-md bg-light-surface-container-low border border-light-outline-variant p-gutter-xl text-center";
+        empty.innerHTML = `<p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">No subtitle cues match "${q}".</p>`;
+        cueListEl.appendChild(empty);
+        return;
+      }
+
+      filtered.forEach(cue => {
+        const maxLineLen = Math.max(...cue.text.split("\n").map(l => l.length));
+        const limit = Number(maxCharsEl.value) || 42;
+        const card = document.createElement("article");
+        card.className = "rounded-md bg-light-surface-container-lowest border border-light-outline-variant px-gutter-md py-3.5 flex items-start justify-between gap-gutter-md hover:border-light-outline transition-colors duration-state-change";
+        card.innerHTML = `
+          <div class="flex items-start gap-gutter-md min-w-0 flex-1">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums pt-0.5 shrink-0">#${String(cue.index).padStart(3, "0")}</span>
+            <div class="flex flex-col gap-1.5 min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-gutter-sm">
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface tabular-nums">${cue.start} --&gt; ${cue.end}</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">(${cue.duration})</span>
+                ${cue.shortened ? `<span data-design-text-token="label-sm" class="px-2 py-0.5 rounded-full bg-light-surface-variant text-light-on-surface-variant font-label text-label-sm">Shortened</span>` : ""}
+              </div>
+              <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface whitespace-pre-line">${cue.text}</p>
+              ${state.showBilingual ? `<p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">${cue.source}</p>` : ""}
+            </div>
+          </div>
+          <div class="flex items-center gap-gutter-sm shrink-0">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">${maxLineLen}/${limit}</span>
+            <button type="button" aria-label="Copy cue ${cue.index}" class="copy-cue-btn inline-flex items-center justify-center w-8 h-8 rounded bg-light-surface-container-low text-light-on-surface-variant border border-light-outline-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">content_copy</span>
+            </button>
+          </div>
+        `;
+        cueListEl.appendChild(card);
+      });
+    }
+
+    function setStage(stage) {
+      state.stage = stage;
+      document.querySelectorAll("[data-stage-btn]").forEach(btn => {
+        const active = btn.getAttribute("data-stage-btn") === stage;
+        btn.className = active
+          ? "px-2.5 py-1 rounded-sm font-label text-label-sm bg-light-surface-container-lowest text-light-on-surface transition-colors duration-state-change"
+          : "px-2.5 py-1 rounded-sm font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change";
+      });
+
+      const badge = document.getElementById("pipeline-badge");
+      const label = document.getElementById("progress-label");
+      const pct = document.getElementById("progress-pct");
+      const bar = document.getElementById("progress-bar");
+      const runLabel = document.getElementById("run-btn-label");
+      const runIcon = document.getElementById("run-btn-icon");
+
+      if (stage === "ready") {
+        badge.textContent = "Ready";
+        badge.className = "px-2.5 py-0.5 rounded-full bg-light-surface-container-high text-light-on-surface font-label text-label-sm";
+        label.textContent = "Waiting to start";
+        pct.textContent = "0%";
+        bar.style.width = "0%";
+        bar.className = "h-full rounded-full bg-light-primary transition-all duration-surface-enter";
+        runLabel.textContent = "Generate subtitles";
+        runIcon.textContent = "play_arrow";
+      } else if (stage === "running") {
+        badge.textContent = "Transcribing";
+        badge.className = "px-2.5 py-0.5 rounded-full bg-light-surface-variant text-light-on-surface-variant font-label text-label-sm";
+        label.textContent = "Whisper on CUDA (1m 42s elapsed)";
+        pct.textContent = "64%";
+        bar.style.width = "64%";
+        bar.className = "h-full rounded-full bg-light-primary transition-all duration-surface-enter";
+        runLabel.textContent = "Cancel job";
+        runIcon.textContent = "stop";
+      } else {
+        badge.textContent = "Completed";
+        badge.className = "px-2.5 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm";
+        label.textContent = "642 subtitles • source 'ja'";
+        pct.textContent = "100%";
+        bar.style.width = "100%";
+        bar.className = "h-full rounded-full bg-light-secondary transition-all duration-surface-enter";
+        runLabel.textContent = "Generate subtitles";
+        runIcon.textContent = "play_arrow";
+      }
+    }
+
+    // Event bindings
+    document.getElementById("advanced-toggle").addEventListener("click", () => {
+      const panel = document.getElementById("advanced-panel");
+      const btn = document.getElementById("advanced-toggle");
+      const chevron = document.getElementById("advanced-chevron");
+      const isHidden = panel.hasAttribute("hidden");
+      if (isHidden) {
+        panel.removeAttribute("hidden");
+        btn.setAttribute("aria-expanded", "true");
+        chevron.style.transform = "rotate(180deg)";
+      } else {
+        panel.setAttribute("hidden", "");
+        btn.setAttribute("aria-expanded", "false");
+        chevron.style.transform = "rotate(0deg)";
+      }
+    });
+
+    document.getElementById("swap-input-btn").addEventListener("click", (e) => {
+      state.isSrtInput = !state.isSrtInput;
+      const fn = document.getElementById("media-filename");
+      const meta = document.getElementById("media-meta");
+      const icon = document.getElementById("media-icon");
+      if (state.isSrtInput) {
+        fn.textContent = "midnight_train_4k.srt";
+        meta.textContent = "Existing .srt • Skips Whisper, runs LLM translate";
+        icon.textContent = "description";
+        e.currentTarget.querySelector("span").textContent = "Switch to video/audio";
+        outputModeEl.value = "llm";
+      } else {
+        fn.textContent = "midnight_train_4k.mkv";
+        meta.textContent = "48.2 min • 16 kHz mono decode • 2.4 GB";
+        icon.textContent = "movie";
+        e.currentTarget.querySelector("span").textContent = "Switch to .srt file";
+      }
+      updateCliPreview();
+    });
+
+    outputModeEl.addEventListener("change", () => {
+      const isLlm = outputModeEl.value === "llm";
+      targetLangRowEl.hidden = !isLlm;
+      llmConfigSectionEl.hidden = !isLlm;
+      updateCliPreview();
+    });
+
+    targetLangEl.addEventListener("change", () => {
+      maxCharsEl.value = (targetLangEl.value === "ja" || targetLangEl.value === "zh") ? 22 : 42;
+      updateCliPreview();
+      renderCues();
+    });
+
+    [spokenLangEl, llmModelEl, shortenModelEl, shortenFlagEl, maxCharsEl, cpuEl].forEach(el => {
+      el.addEventListener("change", () => {
+        updateCliPreview();
+        renderCues();
+      });
+    });
+
+    [llmUrlEl, llmKeyEl, outPathEl].forEach(el => {
+      el.addEventListener("input", () => updateCliPreview());
+    });
+
+    document.getElementById("cue-search").addEventListener("input", (e) => {
+      state.query = e.target.value;
+      renderCues();
+    });
+
+    document.getElementById("toggle-bilingual").addEventListener("change", (e) => {
+      state.showBilingual = e.target.checked;
+      renderCues();
+    });
+
+    document.querySelectorAll("[data-stage-btn]").forEach(btn => {
+      btn.addEventListener("click", () => setStage(btn.getAttribute("data-stage-btn")));
+    });
+
+    document.getElementById("run-job-btn").addEventListener("click", () => {
+      setStage(state.stage === "running" ? "ready" : "running");
+    });
+
+    // Initial render
+    updateCliPreview();
+    renderCues();
+    setStage("done");
+  </script>
+
+
+</body></html>

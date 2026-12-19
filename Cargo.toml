@@ -1,0 +1,18 @@
+[package]
+name = "subs-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Speech in a video or audio file -> .srt subtitles, with whisper.cpp on the NVIDIA GPU (CUDA)"
+
+[dependencies]
+whisper-rs = "0.16"
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+
+[features]
+default = []
+cuda = ["whisper-rs/cuda"]       # build with: cargo build --release --features cuda
+vulkan = ["whisper-rs/vulkan"]   # alternative GPU backend (works on the AMD Radeon too)
+
+[profile.release]
+lto = "thin"
