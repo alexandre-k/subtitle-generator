@@ -78,6 +78,7 @@ subs-rs podcast.mp3 -o transcript.srt --cpu
 | `--max-chars <MAX_CHARS>` | `22` for `ja`/`zh`/`ko`, `42` otherwise | Maximum characters per line (at most 2 lines per subtitle cue) |
 | `-o, --out <OUT>` | next to input | Output `.srt` file path |
 | `--cpu` | `false` | Run Whisper on CPU even if compiled with `cuda` or `vulkan` |
+| `-t, --threads <THREADS>` | `4` on GPU, all cores on `--cpu` | CPU threads for Whisper (capped at 4 on GPU to reduce laptop heat) |
 
 ## Supported Languages (`--lang` and `--to`)
 
@@ -193,13 +194,31 @@ Whisper's built-in `--translate` mode only ever translates *any spoken language 
 - **Interrupted first container boot:** On first start, Distrobox installs Ubuntu packages inside `cuda-dev` *before* creating your user in `/etc/passwd`. `./setup.sh` now checks for `container_setup_done` and streams live `podman logs` until ready, preventing `Error: unable to find user <USER>: no matching entries in passwd file`.
 - **Host Cargo tools missing in container:** Because Distrobox shares `$HOME`, `./setup.sh` overrides host `~/.cargo/config.toml` settings (`sccache`, `-fuse-ld=mold`) inside the container build without changing your host config.
 
+### How do I keep my laptop cool when using both CPU and NVIDIA GPU?
+On laptops where the CPU and discrete NVIDIA GPU share cooling heatpipes, running both at full power causes temperatures to spike. A few ways to keep it cool:
+
+- **Cap Whisper's CPU threads:** `subs-rs` defaults to **4 CPU threads on GPU** to avoid burning full CPU wattage alongside CUDA. Pass `-t 2` (or `--threads 2`) for even lower heat with minimal speed impact.
+- **Pick `llama-swap` models that fit 100% in 4 GB VRAM:** Models larger than ~3.7 GB spill layers across both GPU and CPU on every token:
+  - *Coolest (GPU-only):* `hy-mt2-1.8b-q4_k_m` (~1.2 GB), `qwen3.5-2b-q4_k_m` (~1.3 GB), `plamo3-2b` (~1.8 GB), `qwen3.5-4b-q4_k_m` (~2.7 GB), `gemma-4-e2b-it-q4_k_m` (~3.1 GB).
+  - *Hotter (GPU + CPU split):* `hy-mt2-7b` (~4.6 GB), `plamo3-8b` (~5.3 GB), `huihui-qwen3.5-9b` (~5.6 GB), and larger MoE models.
+- **Throttle CPU turbo boost while the GPU runs:**
+  ```sh
+  powerprofilesctl set power-saver   # switch back with: powerprofilesctl set balanced
+  ```
+- **Cap NVIDIA GPU wattage** (check allowed min/max first; not all laptop VBIOSes support this):
+  ```sh
+  nvidia-smi -q -d POWER
+  sudo nvidia-smi -pl 35   # example: cap to 35 W (~10–15°C cooler, ~5–10% slower)
+  ```
+- **Avoid running Whisper and `llama-swap` concurrently** in separate terminals (`subs-rs movie.mp4 --to ja` already runs them sequentially and frees Whisper's VRAM before calling `llama-swap`).
+
 ## How It Works & Design Insights
 
 ### Zero-temp-file audio decoding (`load_audio`)
 `subs-rs` spawns `ffmpeg` and reads its stdout directly into memory as raw 16 kHz mono 32-bit float PCM (`f32le`) — exactly what Whisper expects. There are no intermediate `.wav` files to write or clean up.
 
 ### Loop-free long-form Whisper inference (`run`)
-Inference uses greedy decoding (`best_of: 1`), token-level timestamps (`token_timestamps = true`), all available CPU threads, and `set_no_context(true)` to prevent repetitive hallucination loops during music or silence on full-length films. When `--to` is enabled, `WhisperState` and `WhisperContext` are dropped *before* calling `llama-swap`, freeing GPU VRAM on 4 GB cards right before the LLM loads.
+Inference uses greedy decoding (`best_of: 1`), token-level timestamps (`token_timestamps = true`), `set_no_context(true)` to prevent repetitive hallucination loops during music or silence on full-length films, and defaults to **4 CPU threads on GPU** (override with `--threads`) to keep combined CPU+GPU laptop heat down while using all cores on `--cpu`. When `--to` is enabled, `WhisperState` and `WhisperContext` are dropped *before* calling `llama-swap`, freeing GPU VRAM on 4 GB cards right before the LLM loads.
 
 ### Script-aware sub-word joining (`tokens_to_words` & `no_space_script`)
 Whisper emits BPE sub-word tokens in 10 ms units. `subs-rs` strips special tokens (`[_...]`, `<|...|>`), joins continuation sub-words for space-delimited scripts, and keeps spaceless scripts (Japanese, Chinese, Thai, Khmer, Lao, Burmese) joined without artificial spaces. Korean Hangul is excluded because Korean uses spaces.
@@ -220,7 +239,7 @@ Because different local translation models have different capabilities, `subs-rs
 Every `subs-rs` run (and `./setup.sh`) tracks live elapsed time during long operations and prints a structured `Timing:` breakdown at the end — covering container/GPU launch (when invoked via the `~/.local/bin/subs-rs` launcher via `SUBS_RS_LAUNCH_NS`), `ffmpeg` audio decode, Whisper model load, transcription (with real-time factor), cue building / SRT parsing, translation, movie-speed shortening, SRT writing, and total start-to-end wall-clock duration (even on errors).
 
 ### Host-clean CUDA isolation (`setup.sh`)
-Keeping the CUDA toolkit inside a `cuda-dev` Distrobox container avoids modifying an immutable or minimal Linux host. The `~/.local/bin/subs-rs` wrapper calls `~/avatar.sh gpu-on` when present, canonicalizes existing file arguments with `realpath`, and executes inside `cuda-dev`. Because Distrobox shares the host network, `http://127.0.0.1:9931/v1` reaches `llama-swap` directly.
+Keeping the CUDA toolkit inside a `cuda-dev` Distrobox container avoids modifying an immutable or minimal Linux host. The `~/.local/bin/subs-rs` wrapper checks for `/dev/nvidia-uvm` (only invoking `sudo modprobe nvidia_uvm` and `nvidia-modprobe` if the NVIDIA compute device isn't already awake), canonicalizes existing file arguments with `realpath`, and executes inside `cuda-dev`. Because Distrobox shares the host network, `http://127.0.0.1:9931/v1` reaches `llama-swap` directly.
 
 ## Documentation Map
 

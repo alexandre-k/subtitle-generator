@@ -4,9 +4,9 @@ Compact technical specification for `subs-rs` (keep `ARCHITECTURE.md` + `STATUS.
 
 ## Repository Layout
 - `Cargo.toml` (18 lines): `subs-rs` v0.1.0, Rust 2021. Deps: `whisper-rs = "0.16"` (`whisper-rs-sys 0.15.0`), `clap = "4"` (`derive`), `serde_json = "1"`. Features: `default = []`, `cuda`, `vulkan`. Release: `lto = "thin"`.
-- `src/main.rs` (495 lines): CLI, `ffmpeg` audio loader, Whisper inference (scoped for VRAM release), token-to-cue pipeline, SRT writer, output path resolver, end-to-end/per-step `TimedStep` + `fmt_dur` reporter, unit tests.
+- `src/main.rs` (517 lines): CLI, `ffmpeg` audio loader, Whisper inference (scoped for VRAM release), token-to-cue pipeline, SRT writer, output path resolver, end-to-end/per-step `TimedStep` + `fmt_dur` reporter, unit tests.
 - `src/translate.rs` (975 lines): OpenAI-compatible (`llama-swap`) HTTP client via `curl`, SRT parser, model discovery/alias resolution, `HyMt`/`PlamoTranslate`/`Chat` pipelines, movie reading-speed budgets, kinsoku 2-line wrapper, per-stage timing, unit tests.
-- `setup.sh` (113 lines): Distrobox `cuda-dev` provisioning, readiness log streaming, host Cargo-config isolation, CUDA build, model download, `~/.local/bin/subs-rs` wrapper (with `SUBS_RS_LAUNCH_NS`), and stage/total timing.
+- `setup.sh` (118 lines): Distrobox `cuda-dev` provisioning, readiness log streaming, host Cargo-config isolation, CUDA build, model download, `~/.local/bin/subs-rs` wrapper (with `SUBS_RS_LAUNCH_NS`), and stage/total timing.
 
 ## Data Pipeline
 ```text
@@ -19,7 +19,7 @@ Video/Audio -> load_audio() (ffmpeg f32le 16kHz mono) -> WhisperContext/State [d
 
 ## Module Map
 ### `src/main.rs`
-- `Args`: `<MEDIA>`, `-m/--model`, `--lang` (`"auto"`), `--translate`, `--to`, `--llm-url` (`$LLM_URL` or `http://127.0.0.1:${LLM_PORT:-9931}/v1`), `--llm-model`, `--shorten-model`, `--llm-key`, `--no-shorten`, `--max-chars` (default `22` for `ja`/`zh`/`ko`, `42` otherwise), `-o/--out`, `--cpu`.
+- `Args`: `<MEDIA>`, `-m/--model`, `--lang` (`"auto"`), `--translate`, `--to`, `--llm-url` (`$LLM_URL` or `http://127.0.0.1:${LLM_PORT:-9931}/v1`), `--llm-model`, `--shorten-model`, `--llm-key`, `--no-shorten`, `--max-chars` (default `22` for `ja`/`zh`/`ko`, `42` otherwise), `-o/--out`, `--cpu`, `-t/--threads` (default `4` on GPU, all cores on `--cpu`).
 - `load_audio(path)`: `ffmpeg -nostdin -loglevel error -i <path> -vn -ac 1 -ar 16000 -f f32le -` piped into `Vec<f32>`.
 - `no_space_script(s)` (`pub(crate)`): Matches Ja/Zh (`0x3040..=0x30FF`, `0x4E00..=0x9FFF`, `0x3400..=0x4DBF`, `0xF900..=0xFAFF`) and Th/Km/Lo/My (`0x0E00..=0x0E7F`, `0x1780..=0x17FF`, `0x0E80..=0x0EFF`, `0x1000..=0x109F`). Hangul excluded (uses spaces).
 - `tokens_to_words` / `build_cues` / `ts`: Drops `[_`/`<|` tokens; `t0`/`t1` centiseconds -> seconds; groups into `<= 2` lines, splits on pause `> 0.8s`, duration `> 6.0s`, or sentence end on last line; clamps min `0.7s` visibility and `next_start - 0.05s` non-overlap.
@@ -40,7 +40,7 @@ Video/Audio -> load_audio() (ffmpeg f32le 16kHz mono) -> WhisperContext/State [d
 - `cue_char_limit` / `wrap_cue_text`: Budget = `clamp(ceil(dur * cps), floor, max_chars*2)` (`cps`: `8.0` CJK / `18.0` other; `floor`: `12` / `22`). Balanced 2-line wrap with Japanese kinsoku avoidance.
 
 ## Hardcoded Constants & Container Boundary
-- Audio: `16000` Hz, mono, `f32le`. Whisper: `Greedy { best_of: 1 }`, `token_timestamps = true`, `no_context = true`, `n_threads = available_parallelism()` (fallback `4`).
+- Audio: `16000` Hz, mono, `f32le`. Whisper: `Greedy { best_of: 1 }`, `token_timestamps = true`, `no_context = true`, `n_threads = --threads` (default `avail.clamp(1, 4)` on GPU, `avail` on `--cpu`).
 - Cues: `max_lines = 2`, `max_secs = 6.0`, `gap = 0.8`, min display `0.7s`, pad `0.05s`.
 - Translation: `BATCH_SIZE = 10`, `CONTEXT_CUES = 2`, `temperature = 0.2`, `curl` connect timeout `10s` / max time `600s`.
 - `setup.sh`: Distrobox `cuda-dev` (`nvidia/cuda:*-devel-ubuntu24.04`), waits for `container_setup_done` with live `podman logs`, exports `CMAKE_CUDA_ARCHITECTURES=86` and overrides host `~/.cargo/config.toml` (`sccache`/`mold`). Distrobox shares host network so `127.0.0.1:9931` reaches `llama-swap`.

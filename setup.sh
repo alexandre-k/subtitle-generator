@@ -21,12 +21,15 @@ TIMINGS=()
 rec_time() { TIMINGS+=("$(printf '  %-24s: %s' "$1" "$(fmt_s "$2")")"); }
 
 [[ -f "$HERE/Cargo.toml" ]] || die "Run this from the subs-rs folder."
-command -v distrobox >/dev/null || die "distrobox not found (avatar.sh installs it into ~/.local/bin)."
+command -v distrobox >/dev/null || die "distrobox not found; install distrobox first."
 free=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc '0-9')
 (( free >= 8 )) || die "Only ${free} GB free; the CUDA build container needs about 6 GB."
 
-# The NVIDIA driver must be loaded for the GPU check at the end
-if [[ -x "$HOME/avatar.sh" ]]; then "$HOME/avatar.sh" gpu-on >/dev/null; fi
+# Load NVIDIA compute module only if /dev/nvidia-uvm is missing (avoids sudo when GPU is already awake)
+if [[ ! -e /dev/nvidia-uvm ]] && modinfo nvidia_uvm >/dev/null 2>&1; then
+  say "Loading NVIDIA compute driver (nvidia_uvm)"
+  sudo modprobe nvidia_uvm && sudo nvidia-modprobe -u -c=0 2>/dev/null || true
+fi
 
 if ! distrobox list 2>/dev/null | awk -F'|' '{gsub(/ /,"",$2); print $2}' | grep -qx "$BOX"; then
   t0=$SECONDS
@@ -96,7 +99,9 @@ cat > "$HOME/.local/bin/subs-rs" <<EOF
 #!/usr/bin/env bash
 # launcher: runs subs-rs inside the '$BOX' container (it needs the CUDA libraries there)
 export SUBS_RS_LAUNCH_NS="\${SUBS_RS_LAUNCH_NS:-\$(date +%s%N)}"
-[[ -x "\$HOME/avatar.sh" ]] && "\$HOME/avatar.sh" gpu-on >/dev/null
+if [[ ! -e /dev/nvidia-uvm ]] && modinfo nvidia_uvm >/dev/null 2>&1; then
+  sudo modprobe nvidia_uvm && sudo nvidia-modprobe -u -c=0 2>/dev/null || true
+fi
 args=(); for x in "\$@"; do [[ -e "\$x" ]] && x="\$(realpath "\$x")"; args+=("\$x"); done
 exec distrobox enter $BOX -- '$HERE/target/release/subs-rs' "\${args[@]}"
 EOF

@@ -103,6 +103,17 @@ struct Args {
     /// Run Whisper on the CPU even if a GPU build
     #[arg(long)]
     cpu: bool,
+    /// CPU threads for Whisper (default: 4 on GPU to keep heat down, all cores on --cpu)
+    #[arg(short, long)]
+    threads: Option<usize>,
+}
+
+fn resolve_threads(explicit: Option<usize>, gpu: bool, avail: usize) -> i32 {
+    match explicit {
+        Some(n) => n.max(1) as i32,
+        None if gpu => avail.clamp(1, 4) as i32,
+        None => avail.max(1) as i32,
+    }
 }
 
 fn default_model() -> String {
@@ -341,7 +352,9 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             p.set_translate(a.translate);
             p.set_token_timestamps(true);
             p.set_no_context(true); // avoids the repeated-line loops Whisper can fall into on long films
-            p.set_n_threads(std::thread::available_parallelism().map(|n| n.get() as i32).unwrap_or(4));
+            let avail = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+            let n_threads = resolve_threads(a.threads, gpu, avail);
+            p.set_n_threads(n_threads);
             p.set_print_progress(false);
             p.set_print_realtime(false);
             p.set_print_timestamps(false);
@@ -350,7 +363,7 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             p.set_progress_callback_safe(move |pct: i32| {
                 eprint!("\r  {pct:3}%  ({})   ", fmt_dur(t0.elapsed().as_secs_f64()));
             });
-            eprintln!("Transcribing {:.1} min of audio ...", dur / 60.0);
+            eprintln!("Transcribing {:.1} min of audio ({n_threads} CPU threads) ...", dur / 60.0);
             state.full(p, &audio).map_err(|e| format!("transcription failed: {e:?}"))?;
 
             let mut tokens = Vec::new();
@@ -473,6 +486,15 @@ mod tests {
     #[test]
     fn timestamps() {
         assert_eq!(ts(3725.5), "01:02:05,500");
+    }
+
+    #[test]
+    fn thread_selection() {
+        assert_eq!(resolve_threads(Some(6), true, 16), 6);
+        assert_eq!(resolve_threads(Some(0), true, 16), 1);
+        assert_eq!(resolve_threads(None, true, 16), 4);
+        assert_eq!(resolve_threads(None, true, 2), 2);
+        assert_eq!(resolve_threads(None, false, 16), 16);
     }
 
     #[test]
