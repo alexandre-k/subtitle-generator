@@ -3,6 +3,7 @@
 //!
 //!   subs-rs movie.mkv                         -> movie.srt (language detected)
 //!   subs-rs movie.mkv --lang ja --max-chars 22
+//!   subs-rs movie.mkv --lang en --audio-stream 0 --normalize-audio
 //!   subs-rs movie.mkv --translate             -> movie.en.srt (English from any language)
 //!   subs-rs movie.mkv --to ja                 -> movie.srt + movie.ja.srt (via llama-swap)
 //!   subs-rs movie.srt --to ja --llm-model plamo3-8b
@@ -15,6 +16,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+
+const SAMPLE_RATE: usize = 16_000;
+const RESCUE_WINDOW_SECS: f64 = 25.0;
+const RESCUE_PAD_SECS: f64 = 1.0;
+const RESCUE_SILENCE_RMS: f32 = 0.002; // ~ -54 dBFS: skip truly dead silence
+const RESCUE_TARGET_RMS: f32 = 0.08; // gentle target loudness for quiet dialogue
+const RESCUE_MAX_GAIN: f32 = 8.0;
 
 pub(crate) struct TimedStep {
     pub name: &'static str,
@@ -86,6 +94,24 @@ struct Args {
     /// English subtitles via Whisper, whatever the spoken language
     #[arg(long)]
     translate: bool,
+    /// Audio track index in multi-track containers (ffmpeg -map 0:a:<index>)
+    #[arg(long)]
+    audio_stream: Option<usize>,
+    /// Apply gentle dynamic audio normalization in ffmpeg for quiet movie dialogue
+    #[arg(long)]
+    normalize_audio: bool,
+    /// Whisper no-speech probability threshold for Pass 1 (higher skips less speech; whisper.cpp default ~0.6)
+    #[arg(long, default_value_t = 0.8)]
+    no_speech_thold: f32,
+    /// Whisper average log-probability threshold for Pass 1 (lower keeps more uncertain speech; default ~-1.0)
+    #[arg(long, default_value_t = -1.5)]
+    logprob_thold: f32,
+    /// Whisper beam size for Pass 1 (1 = fast greedy; 5 = beam search for higher recall)
+    #[arg(long, default_value_t = 1)]
+    beam_size: i32,
+    /// Minimum uncovered gap (seconds) to re-transcribe in Pass 2 with recall-biased settings (0 disables)
+    #[arg(long, default_value_t = 8.0)]
+    min_gap: f64,
     /// Translate subtitles into target language (ja, en, fr, ...) via OpenAI-compatible LLM (llama-swap)
     #[arg(long)]
     to: Option<String>,
@@ -140,12 +166,24 @@ pub struct Word {
 }
 
 /// Decode any media to 16 kHz mono f32 samples with ffmpeg (what Whisper expects).
-fn load_audio(path: &Path) -> Result<Vec<f32>, String> {
-    let mut child = Command::new("ffmpeg")
-        .args(["-nostdin", "-loglevel", "error", "-i"])
-        .arg(path)
-        .args(["-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"])
-        .stdout(Stdio::piped())
+fn load_audio(
+    path: &Path,
+    audio_stream: Option<usize>,
+    normalize_audio: bool,
+) -> Result<Vec<f32>, String> {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args(["-nostdin", "-loglevel", "error", "-i"]).arg(path);
+    if let Some(idx) = audio_stream {
+        cmd.args(["-map", &format!("0:a:{idx}")]);
+    }
+    cmd.args(["-vn", "-ac", "1", "-ar", "16000"]);
+    if normalize_audio {
+        // Gentle dynamic loudness leveling helps quiet whispered movie dialogue survive no_speech filtering.
+        cmd.args(["-af", "dynaudnorm=f=150:g=15:m=10"]);
+    }
+    cmd.args(["-f", "f32le", "-"]).stdout(Stdio::piped());
+
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("could not run ffmpeg ({e}); install it in this container"))?;
     let mut bytes = Vec::new();
@@ -168,6 +206,30 @@ fn load_audio(path: &Path) -> Result<Vec<f32>, String> {
         .collect())
 }
 
+fn write_wav_mono(path: &Path, samples: &[f32], sample_rate: u32) -> std::io::Result<()> {
+    use std::io::Write;
+    let data_bytes = (samples.len() as u32).saturating_mul(2);
+    let mut f = std::fs::File::create(path)?;
+    f.write_all(b"RIFF")?;
+    f.write_all(&(36u32.saturating_add(data_bytes)).to_le_bytes())?;
+    f.write_all(b"WAVEfmt ")?;
+    f.write_all(&16u32.to_le_bytes())?;
+    f.write_all(&1u16.to_le_bytes())?; // linear PCM
+    f.write_all(&1u16.to_le_bytes())?; // mono
+    f.write_all(&sample_rate.to_le_bytes())?;
+    f.write_all(&(sample_rate * 2).to_le_bytes())?; // byte rate
+    f.write_all(&2u16.to_le_bytes())?; // block align
+    f.write_all(&16u16.to_le_bytes())?; // bits per sample
+    f.write_all(b"data")?;
+    f.write_all(&data_bytes.to_le_bytes())?;
+    let mut buf = Vec::with_capacity(samples.len() * 2);
+    for &s in samples {
+        let pcm = (s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16;
+        buf.extend_from_slice(&pcm.to_le_bytes());
+    }
+    f.write_all(&buf)
+}
+
 /// Scripts written without spaces between words: every token is its own unit and is joined without a space.
 pub(crate) fn no_space_script(s: &str) -> bool {
     s.chars().any(|c| {
@@ -184,13 +246,15 @@ pub fn tokens_to_words(tokens: &[(String, i64, i64)]) -> Vec<Word> {
         if text.starts_with("[_") || text.starts_with("<|") || text.is_empty() {
             continue; // special tokens (timestamps, language tags)
         }
-        let (start, end) = (*t0 as f64 / 100.0, *t1 as f64 / 100.0);
+        let safe_t0 = (*t0).max(0);
+        let safe_t1 = (*t1).max(safe_t0);
+        let (start, end) = (safe_t0 as f64 / 100.0, safe_t1 as f64 / 100.0);
         let leading_space = text.starts_with(' ');
         let cjk = no_space_script(text);
         match words.last_mut() {
             Some(w) if !leading_space && !cjk && !no_space_script(&w.text) => {
                 w.text.push_str(text); // continuation of the same word
-                w.end = end;
+                w.end = end.max(w.end);
             }
             _ => words.push(Word {
                 text: text.trim().to_string(),
@@ -202,6 +266,27 @@ pub fn tokens_to_words(tokens: &[(String, i64, i64)]) -> Vec<Word> {
     }
     words.retain(|w| !w.text.is_empty());
     words
+}
+
+/// Prevent overlaps and ensure short cues remain visible when there is room,
+/// without ever inverting `end < start` on tight (<50 ms) gaps.
+fn enforce_cue_timing(cues: &mut [(f64, f64, String)]) {
+    let n = cues.len();
+    for i in 0..n {
+        let next = if i + 1 < n {
+            cues[i + 1].0
+        } else {
+            cues[i].1 + 2.0
+        };
+        let (s, e) = (cues[i].0, cues[i].1);
+        cues[i].1 = if next > s + 0.05 {
+            e.max(s + 0.7).min(next - 0.05)
+        } else if next > s {
+            next
+        } else {
+            e.max(s + 0.05)
+        };
+    }
 }
 
 /// Group words into subtitles: at most `max_lines` lines of `max_chars`, split at pauses and sentence ends.
@@ -261,22 +346,274 @@ pub fn build_cues(
         }
     }
     flush(&mut cues, &mut lines, &mut line, &mut first, last);
-    // no overlaps; every subtitle visible for at least 0.7 s when there is room
-    let n = cues.len();
-    for i in 0..n {
-        let next = if i + 1 < n {
-            cues[i + 1].0
+    enforce_cue_timing(&mut cues);
+    cues
+}
+
+/// Find leading, interior, and trailing uncovered intervals of length >= `min_gap`.
+fn find_gaps(cues: &[(f64, f64, String)], total_dur: f64, min_gap: f64) -> Vec<(f64, f64)> {
+    if min_gap <= 0.0 || total_dur <= 0.0 {
+        return Vec::new();
+    }
+    if cues.is_empty() {
+        return if total_dur >= 1.0 {
+            vec![(0.0, total_dur)]
         } else {
-            cues[i].1 + 2.0
-        };
-        let (s, e) = (cues[i].0, cues[i].1);
-        cues[i].1 = if next > s {
-            e.max(s + 0.7).min(next - 0.05)
-        } else {
-            e
+            Vec::new()
         };
     }
-    cues
+    let mut gaps = Vec::new();
+    if cues[0].0 >= min_gap {
+        gaps.push((0.0, cues[0].0));
+    }
+    for w in cues.windows(2) {
+        let gap_start = w[0].1;
+        let gap_end = w[1].0;
+        if gap_end - gap_start >= min_gap {
+            gaps.push((gap_start, gap_end));
+        }
+    }
+    if let Some(last) = cues.last() {
+        if total_dur - last.1 >= min_gap {
+            gaps.push((last.1, total_dur));
+        }
+    }
+    gaps
+}
+
+/// Split a long gap into non-overlapping ownership windows of at most `win_secs`
+/// so Whisper never drops the tail of a long silent/noisy stretch inside one call.
+fn split_gap_windows(start: f64, end: f64, win_secs: f64) -> Vec<(f64, f64)> {
+    let span = end - start;
+    if span <= 0.0 {
+        return Vec::new();
+    }
+    let n = (span / win_secs).ceil().max(1.0) as usize;
+    let step = span / n as f64;
+    (0..n)
+        .map(|i| {
+            let s = start + (i as f64) * step;
+            let e = if i + 1 == n {
+                end
+            } else {
+                start + ((i + 1) as f64) * step
+            };
+            (s, e)
+        })
+        .collect()
+}
+
+fn slice_rms(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let sum_sq: f64 = samples.iter().map(|&x| (x as f64) * (x as f64)).sum();
+    (sum_sq / samples.len() as f64).sqrt() as f32
+}
+
+/// Gently lift quiet audio slices using soft `tanh` limiting to avoid harsh clipping on SFX spikes.
+fn boost_slice(samples: &[f32], rms: f32, target_rms: f32, max_gain: f32) -> Vec<f32> {
+    if rms <= 0.0 || rms >= target_rms {
+        return samples.to_vec();
+    }
+    let gain = (target_rms / rms).min(max_gain);
+    samples.iter().map(|&x| (x * gain).tanh()).collect()
+}
+
+/// Catch obvious non-speech music tags or runaway single-token/word loops in Pass 2 rescue output.
+fn is_likely_hallucination(text: &str) -> bool {
+    let flat: String = text.lines().map(str::trim).collect::<Vec<_>>().join(" ");
+    let trimmed = flat.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let stripped_music = trimmed
+        .chars()
+        .all(|c| c.is_whitespace() || matches!(c, '♪' | '♫' | '♩' | '♬' | '.' | '…' | '-' | '—'));
+    if stripped_music {
+        return true;
+    }
+    let low = trimmed.to_lowercase();
+    if matches!(
+        low.as_str(),
+        "[music]"
+            | "(music)"
+            | "[音楽]"
+            | "（音楽）"
+            | "[applause]"
+            | "(applause)"
+            | "[拍手]"
+            | "[silence]"
+            | "(silence)"
+            | "[laughter]"
+            | "(laughter)"
+            | "[笑]"
+    ) {
+        return true;
+    }
+    // Single repeated short substring (e.g. "ああああああああああああ" or "......")
+    let chars: Vec<char> = trimmed.chars().collect();
+    if chars.len() >= 12 {
+        for pat_len in 1..=6 {
+            if chars.len() >= pat_len * 5 && chars.len() % pat_len == 0 {
+                let pat = &chars[..pat_len];
+                if chars.chunks(pat_len).all(|c| c == pat) {
+                    return true;
+                }
+            }
+        }
+    }
+    // Repeated identical word dominating a rescued cue (e.g. "no no no no no no")
+    let words: Vec<&str> = low.split_whitespace().collect();
+    if words.len() >= 6 {
+        let first = words[0];
+        let same = words.iter().filter(|&&w| w == first).count();
+        if same * 5 >= words.len() * 4 {
+            return true;
+        }
+    }
+    false
+}
+
+fn extract_tokens(state: &whisper_rs::WhisperState) -> Vec<(String, i64, i64)> {
+    let mut tokens = Vec::new();
+    for seg in state.as_iter() {
+        for i in 0..seg.n_tokens() {
+            if let Some(t) = seg.get_token(i) {
+                let d = t.token_data();
+                tokens.push((
+                    t.to_str_lossy().map(|s| s.into_owned()).unwrap_or_default(),
+                    d.t0,
+                    d.t1,
+                ));
+            }
+        }
+    }
+    tokens
+}
+
+fn make_whisper_params<'a, 'b>(
+    lang: &'a str,
+    translate: bool,
+    n_threads: i32,
+    beam_size: i32,
+    no_speech_thold: f32,
+    logprob_thold: f32,
+    entropy_thold: f32,
+) -> FullParams<'a, 'b> {
+    let strategy = if beam_size > 1 {
+        SamplingStrategy::BeamSearch {
+            beam_size,
+            patience: -1.0,
+        }
+    } else {
+        SamplingStrategy::Greedy { best_of: 1 }
+    };
+    let mut p = FullParams::new(strategy);
+    p.set_language(Some(lang));
+    p.set_translate(translate);
+    p.set_token_timestamps(true);
+    p.set_no_context(true); // avoids the repeated-line loops Whisper can fall into on long films
+    p.set_n_threads(n_threads);
+    p.set_temperature(0.0);
+    p.set_temperature_inc(0.2);
+    p.set_no_speech_thold(no_speech_thold);
+    p.set_logprob_thold(logprob_thold);
+    p.set_entropy_thold(entropy_thold);
+    p.set_suppress_blank(true);
+    p.set_print_progress(false);
+    p.set_print_realtime(false);
+    p.set_print_timestamps(false);
+    p.set_print_special(false);
+    p
+}
+
+/// Re-transcribe suspiciously long uncovered gaps using recall-biased beam search
+/// and gentle RMS gain lift on the already-decoded PCM buffer (reuses the loaded Whisper state).
+fn rescue_missing_gaps(
+    state: &mut whisper_rs::WhisperState,
+    audio: &[f32],
+    cues: &[(f64, f64, String)],
+    lang: &str,
+    translate: bool,
+    n_threads: i32,
+    whisper_max_chars: usize,
+    min_gap: f64,
+) -> (Vec<(f64, f64, String)>, usize, usize) {
+    let dur = audio.len() as f64 / SAMPLE_RATE as f64;
+    let gaps = find_gaps(cues, dur, min_gap);
+    if gaps.is_empty() {
+        return (Vec::new(), 0, 0);
+    }
+
+    let mut rescued_cues = Vec::new();
+    let mut gaps_checked = 0usize;
+    for &(gap_start, gap_end) in &gaps {
+        let windows = split_gap_windows(gap_start, gap_end, RESCUE_WINDOW_SECS);
+        let win_count = windows.len();
+        let mut gap_words: Vec<Word> = Vec::new();
+        let mut had_sound = false;
+
+        for (wi, (win_s, win_e)) in windows.into_iter().enumerate() {
+            let audio_s = (win_s - RESCUE_PAD_SECS).max(0.0);
+            let audio_e = (win_e + RESCUE_PAD_SECS).min(dur);
+            let s_idx = (audio_s * SAMPLE_RATE as f64).floor() as usize;
+            let e_idx = ((audio_e * SAMPLE_RATE as f64).ceil() as usize).min(audio.len());
+            if e_idx <= s_idx + (SAMPLE_RATE / 10) {
+                continue;
+            }
+            let raw_slice = &audio[s_idx..e_idx];
+            let rms = slice_rms(raw_slice);
+            if rms < RESCUE_SILENCE_RMS {
+                continue; // genuinely dead silence; avoid inventing subtitles
+            }
+            had_sound = true;
+            let chunk = boost_slice(raw_slice, rms, RESCUE_TARGET_RMS, RESCUE_MAX_GAIN);
+            let dbg_path = format!("debug_gap_{:.0}s.wav", audio_s);
+            let _ = write_wav_mono(Path::new(&dbg_path), &chunk, SAMPLE_RATE as u32);
+            let p = make_whisper_params(
+                lang, translate, n_threads,
+                5,    // beam search for stronger recall on hard/noisy dialogue
+                0.95, // aggressively avoid dropping music/SFX-backed speech
+                -2.0, // accept lower-confidence utterances
+                2.8,  // tolerate slightly noisier entropy before aborting
+            );
+            if state.full(p, &chunk).is_err() {
+                continue;
+            }
+            let tokens = extract_tokens(state);
+            let hi_bound = if wi + 1 == win_count {
+                win_e + 0.01
+            } else {
+                win_e
+            };
+            for mut w in tokens_to_words(&tokens) {
+                w.start += audio_s;
+                w.end += audio_s;
+                let mid = 0.5 * (w.start + w.end);
+                if mid >= win_s && mid < hi_bound {
+                    gap_words.push(w);
+                }
+            }
+        }
+
+        if had_sound {
+            gaps_checked += 1;
+        }
+        if gap_words.is_empty() {
+            continue;
+        }
+        gap_words.sort_by(|a, b| a.start.total_cmp(&b.start));
+        for (s, e, text) in build_cues(&gap_words, whisper_max_chars, 2, 6.0, 0.8) {
+            let cs = s.max(gap_start);
+            let ce = e.min(gap_end);
+            if ce > cs + 0.05 && !is_likely_hallucination(&text) {
+                rescued_cues.push((cs, ce, text));
+            }
+        }
+    }
+
+    (rescued_cues, gaps_checked, gaps.len())
 }
 
 pub fn ts(t: f64) -> String {
@@ -436,9 +773,10 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
 
         let t_audio = Instant::now();
         eprintln!("Reading audio with ffmpeg ...");
-        let audio = load_audio(&a.media)?;
+        let audio = load_audio(&a.media, a.audio_stream, a.normalize_audio)?;
+        let _ = write_wav_mono(Path::new("debug_pass1.wav"), &audio, SAMPLE_RATE as u32);
         let audio_secs = t_audio.elapsed().as_secs_f64();
-        let dur = audio.len() as f64 / 16000.0;
+        let dur = audio.len() as f64 / SAMPLE_RATE as f64;
         eprintln!(
             "  Decoded {:.1} min of audio in {}",
             dur / 60.0,
@@ -451,7 +789,7 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
         });
 
         // Scope Whisper state/context so GPU VRAM is freed before llama-swap loads an LLM.
-        let (tokens, lang, load_secs, transcribe_secs) = {
+        let (cues, lang, load_secs, transcribe_secs, cues_secs, rescue_info) = {
             let t_load = Instant::now();
             let mut cp = WhisperContextParameters::default();
             cp.use_gpu(gpu);
@@ -464,56 +802,96 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             let load_secs = t_load.elapsed().as_secs_f64();
             eprintln!("  Loaded in {}", fmt_dur(load_secs));
 
-            let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-            p.set_language(Some(&a.lang));
-            p.set_translate(a.translate);
-            p.set_token_timestamps(true);
-            p.set_no_context(true); // avoids the repeated-line loops Whisper can fall into on long films
             let avail = std::thread::available_parallelism()
                 .map(|n| n.get())
                 .unwrap_or(4);
             let n_threads = resolve_threads(a.threads, gpu, avail);
-            p.set_n_threads(n_threads);
-            p.set_print_progress(false);
-            p.set_print_realtime(false);
-            p.set_print_timestamps(false);
-            p.set_print_special(false);
+            let mut p = make_whisper_params(
+                &a.lang,
+                a.translate,
+                n_threads,
+                a.beam_size,
+                a.no_speech_thold.clamp(0.0, 1.0),
+                a.logprob_thold,
+                2.4,
+            );
             let t0 = Instant::now();
             p.set_progress_callback_safe(move |pct: i32| {
                 eprint!("\r  {pct:3}%  ({})   ", fmt_dur(t0.elapsed().as_secs_f64()));
             });
             eprintln!(
-                "Transcribing {:.1} min of audio ({n_threads} CPU threads) ...",
-                dur / 60.0
+                "Transcribing {:.1} min of audio ({n_threads} CPU threads, no_speech_thold={:.2}, logprob_thold={:.2}) ...",
+                dur / 60.0,
+                a.no_speech_thold.clamp(0.0, 1.0),
+                a.logprob_thold
             );
             state
                 .full(p, &audio)
                 .map_err(|e| format!("transcription failed: {e:?}"))?;
 
-            let mut tokens = Vec::new();
-            for seg in state.as_iter() {
-                for i in 0..seg.n_tokens() {
-                    if let Some(t) = seg.get_token(i) {
-                        let d = t.token_data();
-                        tokens.push((
-                            t.to_str_lossy().map(|s| s.into_owned()).unwrap_or_default(),
-                            d.t0,
-                            d.t1,
-                        ));
-                    }
-                }
-            }
+            let tokens = extract_tokens(&state);
             let transcribe_secs = t0.elapsed().as_secs_f64();
+            let rtf_now = dur / transcribe_secs.max(0.001);
+            eprintln!(
+                "\r  100%  ({}) — {:.1}x real time",
+                fmt_dur(transcribe_secs),
+                rtf_now
+            );
             let lang =
                 whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_string);
-            (tokens, lang, load_secs, transcribe_secs)
+
+            let t_cues = Instant::now();
+            let words = tokens_to_words(&tokens);
+            let mut cues = build_cues(&words, whisper_max_chars, 2, 6.0, 0.8);
+            let cues_secs = t_cues.elapsed().as_secs_f64();
+
+            // Pass 2: rescue uncovered gaps with relaxed thresholds + beam search + soft gain lift.
+            let rescue_info = if a.min_gap > 0.0 {
+                let rescue_lang = if a.lang != "auto" {
+                    a.lang.as_str()
+                } else {
+                    lang.as_deref().unwrap_or("auto")
+                };
+                let t_rescue = Instant::now();
+                let (rescued, checked, total_gaps) = rescue_missing_gaps(
+                    &mut state,
+                    &audio,
+                    &cues,
+                    rescue_lang,
+                    a.translate,
+                    n_threads,
+                    whisper_max_chars,
+                    a.min_gap,
+                );
+                let rescue_secs = t_rescue.elapsed().as_secs_f64();
+                let rescued_count = rescued.len();
+                if rescued_count > 0 {
+                    cues.extend(rescued);
+                    cues.sort_by(|x, y| x.0.total_cmp(&y.0).then_with(|| x.1.total_cmp(&y.1)));
+                    enforce_cue_timing(&mut cues);
+                }
+                if total_gaps > 0 {
+                    eprintln!(
+                        "  Gap rescue: +{rescued_count} cues from {checked}/{total_gaps} non-silent gaps (>= {:.1}s) in {}",
+                        a.min_gap,
+                        fmt_dur(rescue_secs)
+                    );
+                }
+                Some((rescue_secs, rescued_count, checked, total_gaps))
+            } else {
+                None
+            };
+
+            (
+                cues,
+                lang,
+                load_secs,
+                transcribe_secs,
+                cues_secs,
+                rescue_info,
+            )
         };
         let rtf = dur / transcribe_secs.max(0.001);
-        eprintln!(
-            "\r  100%  ({}) — {:.1}x real time",
-            fmt_dur(transcribe_secs),
-            rtf
-        );
         steps.push(TimedStep {
             name: "Whisper model load",
             secs: load_secs,
@@ -524,11 +902,15 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             secs: transcribe_secs,
             detail: format!("{rtf:.1}x real time"),
         });
-
-        let t_cues = Instant::now();
-        let words = tokens_to_words(&tokens);
-        let cues = build_cues(&words, whisper_max_chars, 2, 6.0, 0.8);
-        let cues_secs = t_cues.elapsed().as_secs_f64();
+        if let Some((secs, rescued_count, checked, total_gaps)) = rescue_info {
+            if total_gaps > 0 {
+                steps.push(TimedStep {
+                    name: "Gap rescue (Pass 2)",
+                    secs,
+                    detail: format!("+{rescued_count} cues, {checked}/{total_gaps} active gaps"),
+                });
+            }
+        }
         steps.push(TimedStep {
             name: "Building cues",
             secs: cues_secs,
@@ -689,5 +1071,58 @@ mod tests {
             default_output_path(Path::new("/v/movie.en.srt"), false, Some("ja")),
             PathBuf::from("/v/movie.ja.srt")
         );
+    }
+
+    #[test]
+    fn tokens_clamp_negative_and_inverted_times() {
+        let toks = vec![
+            (" Hello".to_string(), -50, -20),
+            (" world".to_string(), 300, 150),
+        ];
+        let words = tokens_to_words(&toks);
+        assert_eq!(words[0].start, 0.0);
+        assert_eq!(words[0].end, 0.0);
+        assert_eq!(words[1].start, 3.0);
+        assert_eq!(words[1].end, 3.0);
+    }
+
+    #[test]
+    fn tight_cues_never_invert_end_before_start() {
+        let mut cues = vec![(1.0, 1.01, "A".to_string()), (1.02, 2.0, "B".to_string())];
+        enforce_cue_timing(&mut cues);
+        assert!(cues[0].1 >= cues[0].0 && cues[0].1 <= cues[1].0);
+    }
+
+    #[test]
+    fn gaps_and_windows_cover_leading_interior_trailing() {
+        let cues = vec![(10.0, 12.0, "A".to_string()), (25.0, 27.0, "B".to_string())];
+        let gaps = find_gaps(&cues, 40.0, 8.0);
+        assert_eq!(gaps, vec![(0.0, 10.0), (12.0, 25.0), (27.0, 40.0)]);
+        assert!(find_gaps(&cues, 40.0, 0.0).is_empty());
+        assert_eq!(find_gaps(&[], 15.0, 8.0), vec![(0.0, 15.0)]);
+
+        let wins = split_gap_windows(0.0, 60.0, 25.0);
+        assert_eq!(wins.len(), 3);
+        assert!((wins[0].0 - 0.0).abs() < 1e-6);
+        assert!((wins[2].1 - 60.0).abs() < 1e-6);
+        assert!((wins[0].1 - wins[1].0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rms_boost_and_hallucination_filter() {
+        assert_eq!(slice_rms(&[0.0; 100]), 0.0);
+        let quiet = vec![0.01f32; 1600];
+        let rms = slice_rms(&quiet);
+        let boosted = boost_slice(&quiet, rms, RESCUE_TARGET_RMS, RESCUE_MAX_GAIN);
+        assert!(slice_rms(&boosted) > rms * 5.0);
+        assert!(boosted.iter().all(|&x| x.abs() <= 1.0));
+
+        assert!(is_likely_hallucination("♪♪♪"));
+        assert!(is_likely_hallucination("[Music]"));
+        assert!(is_likely_hallucination("[音楽]"));
+        assert!(is_likely_hallucination("ああああああああああああ"));
+        assert!(is_likely_hallucination("no no no no no no no"));
+        assert!(!is_likely_hallucination("Thank you very much."));
+        assert!(!is_likely_hallucination("はい、分かりました。"));
     }
 }
