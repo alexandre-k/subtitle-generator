@@ -14,15 +14,24 @@ This document explains how `subs-rs` works under the hood across its two core so
 `subs-rs` runs in one of two modes depending on the input file extension (`main.rs::run`):
 
 1. **Media Input (video/audio)**
-   $$
-   \text{Media} \xrightarrow{\text{ffmpeg}} \text{16 kHz mono f32} \xrightarrow{\text{Whisper}} \text{Tokens} \xrightarrow{\text{build\_cues}} \text{Source SRT}
-   $$
+
+   ```mermaid
+   flowchart LR
+       A[Media] -->|"ffmpeg"| B[16 kHz mono f32]
+       B -->|"Whisper"| C[Tokens]
+       C -->|"build_cues"| D[Source SRT]
+   ```
+
    If `--to <lang>` is supplied, the Whisper context and state are explicitly dropped inside a scoped block (`main.rs::run`, `// Scope Whisper state/context so GPU VRAM is freed before llama-swap loads an LLM.`) using Rust's [RAII scoping](#term-raii) so **GPU [VRAM](#term-cuda-vram)** is freed before [`llama-swap`](#term-llama-swap) loads an LLM.
 
 2. **SRT Input (`.srt` + `--to <lang>`)**
-   $$
-   \text{SRT} \xrightarrow{\text{parse\_srt}} \text{Source Cues} \xrightarrow{\text{translate\_and\_shorten}} \text{Target SRT}
-   $$
+
+   ```mermaid
+   flowchart LR
+       A[SRT] -->|"parse_srt"| B[Source Cues]
+       B -->|"translate_and_shorten"| C[Target SRT]
+   ```
+
    [SRT](#term-srt) inputs skip `ffmpeg` and Whisper completely, passing cues directly to `translate::parse_srt` (which strips any [BOM](#term-bom-crlf) and normalizes [CRLF/CR/LF](#term-bom-crlf) newlines to `\n`).
 
 ---
@@ -189,17 +198,22 @@ If either side uses a [no-space script](#term-cjk-nospace) (`crate::no_space_scr
 * **Hard cap** (2 full lines): $\text{hard\_cap} = \max(2 \cdot \text{max\_chars},\, 1)$
 * **Effective duration**: $\text{dur} = \max(\text{end} - \text{start},\, 1.0)$
 * **Characters per second ([CPS](#term-cps))**:
-  $$
-  \text{cps} = \begin{cases} 8.0 & \text{if CJK (ja, zh, zh-TW, ko)} \\ 18.0 & \text{otherwise} \end{cases}
-  $$
+
+$$
+\text{cps} = \begin{cases} 8.0 & \text{if CJK (ja, zh, zh-TW, ko)} \\ 18.0 & \text{otherwise} \end{cases}
+$$
+
 * **Minimum floor**:
-  $$
-  \text{floor} = \begin{cases} \min(12,\, \text{hard\_cap}) & \text{if CJK} \\ \min(22,\, \text{hard\_cap}) & \text{otherwise} \end{cases}
-  $$
+
+$$
+\text{floor} = \begin{cases} \min(12,\, \text{hard\_cap}) & \text{if CJK} \\ \min(22,\, \text{hard\_cap}) & \text{otherwise} \end{cases}
+$$
+
 * **Final limit** (`.ceil()` rounds up to the next integer):
-  $$
-  \text{limit} = \text{clamp}\!\big(\lceil \text{dur} \cdot \text{cps} \rceil,\; \text{floor},\; \text{hard\_cap}\big)
-  $$
+
+$$
+\text{limit} = \text{clamp}\!\big(\lceil \text{dur} \cdot \text{cps} \rceil,\; \text{floor},\; \text{hard\_cap}\big)
+$$
 
 ```rust
 ((dur * cps).ceil() as usize).max(floor).min(hard_cap)
@@ -299,9 +313,10 @@ Both `translate.rs::best_split_index` (group splitting) and `translate.rs::wrap_
 1. **Forbidden starts (`is_no_line_start(next)`):** Skipped completely. Enforces [Kinsoku Shori](#term-kinsoku) and protects [combining marks](#term-combining) (diacritics, vowel signs, harakat, variation selectors), sentence/clause punctuation, closing brackets/quotes across multiple scripts, Japanese small kana (`っ`, `ゃ`, `ゅ`, `ょ`, etc.), and iteration/prolonged marks (`々`, `ー`, `〜`).
 2. **Distance penalty:** $d = |i - \text{target}|$
 3. **Boundary penalty:**
-   $$
-   \text{score}(i) = \begin{cases} d & \text{if } \text{prev} \text{ or } \text{next} \text{ is whitespace} \\ d + 1 & \text{if } \text{is\_break\_after\_punct}(\text{prev}) \\ d + 4 & \text{if text has Japanese kana and } \text{prev} \in \{\text{は, が, を, に, で, と, も, の}\} \\ d + 12 & \text{if } \text{spaceless} \\ \text{skip} & \text{otherwise} \end{cases}
-   $$
+
+$$
+\text{score}(i) = \begin{cases} d & \text{if } \text{prev} \text{ or } \text{next} \text{ is whitespace} \\ d + 1 & \text{if } \text{is\_break\_after\_punct}(\text{prev}) \\ d + 4 & \text{if text has Japanese kana and } \text{prev} \in \{\text{は, が, を, に, で, と, も, の}\} \\ d + 12 & \text{if } \text{spaceless} \\ \text{skip} & \text{otherwise} \end{cases}
+$$
 
 **Why `+1`, `+4`, `+12`?** They measure break awkwardness in *character-distance units*. A Japanese particle break (`+4`) beats an arbitrary mid-word Kanji split (`+12`) whenever the particle is within **8 characters** of the target ($d + 4 < d' + 12 \iff d - d' < 8$).
 
@@ -310,10 +325,12 @@ Both `translate.rs::best_split_index` (group splitting) and `translate.rs::wrap_
 1. Splits existing lines (and any LLM-inserted `" / "` separators). If there are $\le 2$ lines and all are $\le \text{max\_chars}$, they are kept as-is.
 2. Otherwise, flattens the lines and returns a single line if $L \le \text{max\_chars}$.
 3. For a balanced 2-line split, computes the valid window so neither line exceeds `max_chars`:
-   $$
-   \text{min\_split} = \max(L - \text{max\_chars},\, 1), \qquad \text{max\_split} = \min(\text{max\_chars},\, L - 1)
-   $$
-   *Worked example:* for `L = 26, max_chars = 18`, `mid = 13`, `min_split = 8`, and `max_split = 18`. Searching `[8, 18]` guarantees both lines stay `<= 18` chars.
+
+$$
+\text{min\_split} = \max(L - \text{max\_chars},\, 1), \qquad \text{max\_split} = \min(\text{max\_chars},\, L - 1)
+$$
+
+*Worked example:* for `L = 26, max_chars = 18`, `mid = 13`, `min_split = 8`, and `max_split = 18`. Searching `[8, 18]` guarantees both lines stay `<= 18` chars.
 4. Searches `best_in_range(min_split, max_split)` around $\text{mid} = \lfloor L/2 \rfloor$, falling back to `best_in_range(1, L - 1)` and finally `clamp(mid, 1, L - 1)`.
 
 ---
