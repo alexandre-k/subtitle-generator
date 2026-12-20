@@ -8,11 +8,13 @@ description = "Speech in a video or audio file -> .srt subtitles, with whisper.c
 whisper-rs = "0.16"
 clap = { version = "4", features = ["derive"] }
 serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 
 [features]
 default = []
 cuda = ["whisper-rs/cuda"]       # build with: cargo build --release --features cuda
 vulkan = ["whisper-rs/vulkan"]   # alternative GPU backend (works on the AMD Radeon too)
+metal = ["whisper-rs/metal"]     # Apple Silicon / macOS Metal GPU backend
 
 [profile.release]
 lto = "thin"

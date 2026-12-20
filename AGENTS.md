@@ -8,7 +8,7 @@ Guidelines for coding agents and contributors working on **subs-rs**.
 
 ### Key Files
 - `src/main.rs`: CLI argument parsing (`clap`), `ffmpeg` audio decoding, Whisper transcription, token-to-word conversion (`tokens_to_words`), cue building (`build_cues`), and `.srt` formatting.
-- `src/translate.rs`: `.srt` parsing, OpenAI-compatible HTTP client (via `curl`), model classification/auto-selection, sentence-group merging/re-splitting, reading-speed shortening, and universal script-aware line/cue wrapping.
+- `src/translate.rs`: `.srt` parsing, OpenAI-compatible HTTP client (via `reqwest`), model classification/auto-selection, sentence-group merging/re-splitting, reading-speed shortening, and universal script-aware line/cue wrapping.
 - `rustfmt.toml`: Repository formatting rules. **Do not modify this file to bypass formatting checks.**
 
 ## Required Checks Before Finishing

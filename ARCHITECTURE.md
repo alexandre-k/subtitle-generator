@@ -3,44 +3,51 @@
 Compact technical specification for `subs-rs` (keep `ARCHITECTURE.md` + `STATUS.md` < 200 lines total).
 
 ## Repository Layout
-- `Cargo.toml` (18 lines): `subs-rs` v0.1.0, Rust 2021. Deps: `whisper-rs = "0.16"` (`whisper-rs-sys 0.15.0`), `clap = "4"` (`derive`), `serde_json = "1"`. Features: `default = []`, `cuda`, `vulkan`. Release: `lto = "thin"`.
-- `src/main.rs` (517 lines): CLI, `ffmpeg` audio loader, Whisper inference (scoped for VRAM release), token-to-cue pipeline, SRT writer, output path resolver, end-to-end/per-step `TimedStep` + `fmt_dur` reporter, unit tests.
-- `src/translate.rs` (975 lines): OpenAI-compatible (`llama-swap`) HTTP client via `curl`, SRT parser, model discovery/alias resolution, `HyMt`/`PlamoTranslate`/`Chat` pipelines, movie reading-speed budgets, kinsoku 2-line wrapper, per-stage timing, unit tests.
+- `Cargo.toml` (20 lines): `subs-rs` v0.1.0, Rust 2021. Deps: `whisper-rs = "0.16"` (`whisper-rs-sys 0.15.0`), `clap = "4"` (`derive`), `serde_json = "1"`, `reqwest = "0.12"` (`blocking`, `json`, `rustls-tls`). Features: `default = []`, `cuda`, `vulkan`, `metal`. Release: `lto = "thin"`.
+- `src/main.rs`: CLI, `ffmpeg` audio loader, Whisper Pass 1 + Pass 2 gap rescue (scoped for RAII VRAM release), `merge_split_numbers`, RTTM diarization (`parse_rttm`, `assign_speakers`), turn-aware cue builder (`build_cues_with_turns`), SRT writer, `TimedStep` + `fmt_dur` reporter, unit tests.
+- `src/translate.rs`: OpenAI-compatible (`llama-swap`) HTTP client via `reqwest::blocking::Client`, SRT parser, model discovery/alias resolution, `HyMt`/`PlamoTranslate`/`Chat` pipelines, sentence-group merging/re-splitting, dialogue & `[S<n>]` label preservation, tightened reading-speed budgets, script-aware wrapping, unit tests.
+- `scripts/diarize_rttm.sh`: Helper extracting matching 16 kHz mono WAV and generating RTTM via `pyannote.audio` or `sherpa-onnx` (placeholder CLI flags noted).
 - `setup.sh` (118 lines): Distrobox `cuda-dev` provisioning, readiness log streaming, host Cargo-config isolation, CUDA build, model download, `~/.local/bin/subs-rs` wrapper (with `SUBS_RS_LAUNCH_NS`), and stage/total timing.
 
 ## Data Pipeline
 ```text
-Video/Audio -> load_audio() (ffmpeg f32le 16kHz mono) -> WhisperContext/State [dropped here]
-            -> tokens_to_words() -> build_cues() -> (save <stem>.srt if --to)
+Video/Audio -> load_audio() (ffmpeg f32le 16kHz mono, -map, optional dynaudnorm)
+            -> WhisperContext/State: Pass 1 + Pass 2 gap rescue [dropped here for VRAM]
+            -> tokens_to_words() -> merge_split_numbers() -> [assign_speakers(RTTM)]
+            -> build_cues_with_turns() -> suspicious-zero warn -> (save <stem>.srt if --to)
   OR  .srt  -> translate::parse_srt()
-  [if --to] -> translate_and_shorten() (llama-swap /v1: Chat 1-pass OR MT stage 1 + Chat shorten stage 2)
-            -> wrap_cue_text() -> format_srt() -> write <stem>.<lang>.srt
+  [if --to] -> translate_and_shorten() (group_into_sentences -> llama-swap /v1 -> split_translated_group -> shorten)
+            -> wrap_cue_text(max_lines) -> format_srt() -> write <stem>.<lang>.srt
 ```
 
 ## Module Map
 ### `src/main.rs`
-- `Args`: `<MEDIA>`, `-m/--model`, `--lang` (`"auto"`), `--translate`, `--to`, `--llm-url` (`$LLM_URL` or `http://127.0.0.1:${LLM_PORT:-9931}/v1`), `--llm-model`, `--shorten-model`, `--llm-key`, `--no-shorten`, `--max-chars` (default `22` for `ja`/`zh`/`ko`, `42` otherwise), `-o/--out`, `--cpu`, `-t/--threads` (default `4` on GPU, all cores on `--cpu`).
-- `load_audio(path)`: `ffmpeg -nostdin -loglevel error -i <path> -vn -ac 1 -ar 16000 -f f32le -` piped into `Vec<f32>`.
+- `Args`: `<MEDIA>`, `-m/--model`, `--lang` (`"auto"`), `--translate`, `--audio-stream`, `--normalize-audio`, `--no-speech-thold` (`0.8`), `--logprob-thold` (`-1.5`), `--beam-size` (`1`), `--min-gap` (`8.0`), `--to`, `--llm-url`, `--llm-model`, `--shorten-model`, `--llm-key`, `--no-shorten`, `--max-chars` (with `--to`: `18` CJK / `36` other; else source width), `--source-max-chars` (`22` CJK / `36` other), `--max-secs` (`4.5`), `--max-lines` (`2`), `--cps`, `--cue-gap` (`0.45`), `--turn-gap` (`0.25`), `--no-speaker-dashes`, `--diarize-rttm`, `--speaker-labels`, `-o/--out`, `--cpu`, `-t/--threads`.
+- `resolve_source_max_chars` / `resolve_target_max_chars`: Decouples source/target widths; when `--lang auto` and `--source-max-chars` is omitted, resolves source width from Whisper's `detected_lang` right before building cues.
+- `load_audio(path, audio_stream, normalize_audio)`: `ffmpeg -nostdin -loglevel error -i <path> [-map 0:a:<idx>] -vn -ac 1 -ar 16000 [-af dynaudnorm=f=150:g=15:m=10] -f f32le -`.
 - `no_space_script(s)` (`pub(crate)`): Matches Ja/Zh (`0x3040..=0x30FF`, `0x4E00..=0x9FFF`, `0x3400..=0x4DBF`, `0xF900..=0xFAFF`) and Th/Km/Lo/My (`0x0E00..=0x0E7F`, `0x1780..=0x17FF`, `0x0E80..=0x0EFF`, `0x1000..=0x109F`). Hangul excluded (uses spaces).
-- `tokens_to_words` / `build_cues` / `ts`: Drops `[_`/`<|` tokens; `t0`/`t1` centiseconds -> seconds; groups into `<= 2` lines, splits on pause `> 0.8s`, duration `> 6.0s`, or sentence end on last line; clamps min `0.7s` visibility and `next_start - 0.05s` non-overlap.
+- `tokens_to_words` / `merge_split_numbers` / `find_suspicious_zero_cues`: Tracks `char::is_whitespace` (incl. `\u{202F}`), merges split thousands groups (`"1" + "\u{202F}000" -> "1000"`, `"1," + "000" -> "1,000"`) without touching sentence-ending years (`"1980."`), and warns on standalone `"000"` / `",000"` / `".000"` (up to 10 timestamps).
+- `parse_rttm` / `assign_speakers`: Validates `--diarize-rttm` before Whisper; parses sorted `(start, end, speaker)` rows; assigns words by max summed overlap, `<= 0.5s` midpoint drift fallback, `last_spk` continuity, and single-word flicker smoothing (`< 0.35s`, neighbor gaps `< 0.3s`).
+- `build_cues_with_turns` / `rescue_missing_gaps` / `enforce_cue_timing`: Flushes on `pause > cue_gap`, `dur > max_secs`, sentence end (ignoring ellipses & abbreviations) on `pause >= turn_gap` or last line, and speaker changes (`pause >= turn_gap`, last line, `--no-speaker-dashes`, `--speaker-labels`, or `--max-lines 1`); else inserts `- ` turns when fitting `max_chars`. Shares one `speaker_map` (`[S1]`, `[S2]`, ...) across Pass 1 and Pass 2.
 - `default_output_path`: Strips trailing lang suffix only on `.srt` inputs (`movie.en.srt` + `--to ja` -> `movie.ja.srt`); preserves dots in media stems (`movie.2020.mp4` -> `movie.2020.en.srt`).
 - `run` / `TimedStep` / `fmt_dur`: Scopes `WhisperContext`/`WhisperState` so GPU VRAM frees before calling `llama-swap`; saves source `<stem>.srt` before translating; records per-step durations (including optional `SUBS_RS_LAUNCH_NS` launcher overhead) and prints a final `Timing:` + `Total` breakdown (and elapsed time on error).
 
 ### `src/translate.rs`
-- `LlmConfig` / `default_llm_url` / `normalize_base_url` / `resolve_api_key`: Key lookup order: `--llm-key` -> `$OPENAI_API_KEY` -> `$LLM_HOME/api-key` (unless `LLM_NO_KEY` or `no-key`).
-- `parse_lang` / `is_cjk_code` / `parse_srt`: Supports BOM, `\r\n`, comma or dot ms separators.
+- `LlmConfig` (`target_cps: Option<f64>`, `max_lines: usize`) / `default_llm_url` / `normalize_base_url` / `resolve_api_key`: Key lookup order: `--llm-key` -> `$OPENAI_API_KEY` -> `$LLM_HOME/api-key` (unless `LLM_NO_KEY` or `no-key`).
+- `parse_lang` / `is_cjk_code` (case-insensitive) / `parse_srt`: Supports BOM, `\r\n`, comma or dot ms separators.
 - `ModelKind { HyMt, PlamoTranslate, Chat }`, `classify_model`, `resolve_model_name`: Maps aliases (`plamo3-*` -> `plamo-3-translate-*`, `gemma4-*` -> `gemma-4-*`) + prefix match against `/v1/models`.
 - `auto_pick_translation_model` / `auto_pick_shorten_model`: Excludes `embedding`/`reranker`/`glm-ocr`. For `ja`, prefers `plamo-3-translate-8b`/`2b`, then `hy-mt2-7b`/`1.8b`, then chat models. Shortener picks only `Chat` (`qwen3.5-4b`, `gemma-4-e2b`, `qwen3.5-2b`, ...).
-- `LlmClient` (`curl` via `Command`): For Qwen3.5/3.6/4 without `:`, tries `<model>:fast`, falling back on HTTP 400/404 to `chat_template_kwargs.enable_thinking = false`.
+- `LlmClient` (`reqwest::blocking::Client`): Persistent keep-alive HTTP client with `rustls-tls`. For Qwen3.5/3.6/4 without `:`, tries `<model>:fast`, falling back on HTTP 400/404 to `chat_template_kwargs.enable_thinking = false`.
 - `translate_and_shorten`:
   - `Chat`: Batches of `10` cues + `2` prior pairs, combined translate+condense prompt; per-cue fallback on missing `[i]`; safety-net shorten pass on same model.
   - `HyMt`: Tencent contextual user-only prompt with `2` prior `src -> tgt` pairs.
   - `PlamoTranslate`: Multi-turn `(user, assistant)` context + `chat_template_kwargs.target_lang` (and `source_lang` when known).
-  - Stage 2 (MT only): Shortens only cues where `visible_chars > budget`, retrying once if `> max_chars * 2`; keeps Stage 1 text if shorter result is empty or longer.
-- `cue_char_limit` / `wrap_cue_text`: Budget = `clamp(ceil(dur * cps), floor, max_chars*2)` (`cps`: `8.0` CJK / `18.0` other; `floor`: `12` / `22`). Balanced 2-line wrap with Japanese kinsoku avoidance.
+  - Stage 2 (MT only): Shortens cues where `visible_chars > budget`, retrying once with `budget.saturating_sub(3).max(8)` whenever `candidate > budget`; keeps previous text if result is empty or not strictly shorter.
+- `group_into_sentences` / `split_translated_group`: Keeps dashed dialogue cues (`- ...\n- ...`) and differing `[S<n>] ` labels isolated; strips labels before LLM calls and re-attaches verbatim. `split_translated_group` splits unless `total_chars + label_len <= max_chars && span <= 4.0s`.
+- `cue_char_limit` / `group_char_limit` / `wrap_cue_text`: Budget = `clamp(ceil(dur * cps), floor, max_chars * max_lines)` (`cps`: `6.0` CJK / `15.0` other, override via `--cps`; `floor`: `10` / `18`). Group budget uses group span instead of summing floored cues. `wrap_cue_text` flattens to 1 line when `max_lines == 1`, preserves dashed turns and `[S<n>] ` prefixes, avoids breaking numbers (`is_inside_number`), and applies script-aware punctuation + Japanese kinsoku rules.
 
 ## Hardcoded Constants & Container Boundary
-- Audio: `16000` Hz, mono, `f32le`. Whisper: `Greedy { best_of: 1 }`, `token_timestamps = true`, `no_context = true`, `n_threads = --threads` (default `avail.clamp(1, 4)` on GPU, `avail` on `--cpu`).
-- Cues: `max_lines = 2`, `max_secs = 6.0`, `gap = 0.8`, min display `0.7s`, pad `0.05s`.
-- Translation: `BATCH_SIZE = 10`, `CONTEXT_CUES = 2`, `temperature = 0.2`, `curl` connect timeout `10s` / max time `600s`.
+- Audio: `16000` Hz, mono, `f32le`. Whisper Pass 1: tunable (`no_speech_thold=0.8`, `logprob_thold=-1.5`, `beam_size=1`), `no_context = true`; Pass 2 gap rescue: `BeamSearch(5)`, `no_speech=0.95`, `logprob=-2.0`, `entropy=2.8`, `25s` windows + `1s` pad, silence RMS `< 0.002`, soft `tanh` boost toward `0.08` (max `8x`).
+- Cues: `max_lines = 2`, `max_secs = 4.5`, `cue_gap = 0.45`, `turn_gap = 0.25`, min display `0.7s`, pad `0.05s`.
+- Translation: `BATCH_SIZE = 10`, `CONTEXT_CUES = 2`, `MAX_SENTENCE_GAP_SECS = 0.8`, `MAX_GROUP_CUES = 5`, `temperature = 0.2`, `reqwest` connect timeout `10s` / request timeout `600s`.
 - `setup.sh`: Distrobox `cuda-dev` (`nvidia/cuda:*-devel-ubuntu24.04`), waits for `container_setup_done` with live `podman logs`, exports `CMAKE_CUDA_ARCHITECTURES=86` and overrides host `~/.cargo/config.toml` (`sccache`/`mold`). Distrobox shares host network so `127.0.0.1:9931` reaches `llama-swap`.

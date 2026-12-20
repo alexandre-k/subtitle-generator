@@ -4,23 +4,23 @@ LLM handoff snapshot for `subs-rs` (keep `ARCHITECTURE.md` + `STATUS.md` < 200 l
 
 ## Snapshot
 - **Version:** `0.1.0` — working CUDA release binary (`target/release/subs-rs`, `~/.local/bin/subs-rs`) + `llama-swap` translation & shortening.
-- **Workspace state:** Not a Git repository (no `.git`). Release build & unit tests verified inside `cuda-dev` (0 warnings, 11/11 tests pass).
-- **Dependencies:** `whisper-rs 0.16.0`, `clap 4`, `serde_json 1` (locked in `Cargo.lock`).
+- **Workspace state:** Git repository (`master`). `Cargo.toml` and `rustfmt.toml` unchanged (no Python/ONNX linked into Rust binary).
+- **Dependencies:** `whisper-rs 0.16.0`, `clap 4`, `serde_json 1`, `reqwest 0.12` (locked in `Cargo.lock`).
 
 ## Implemented & Working
-- Video/audio -> `.srt` CLI via `ffmpeg` stdout piping and `whisper.cpp` (`cuda`, `vulkan`, or `--cpu`).
-- Loop-free long-form Whisper inference (`no_context = true`, greedy decoding, token timestamps, progress callback).
-- Script-aware BPE sub-word joining and non-overlapping 2-line cue segmentation (`0.7s` min display, `0.05s` pad).
+- Video/audio -> `.srt` CLI via `ffmpeg` stdout piping (`-map 0:a:<idx>`, optional `dynaudnorm`) and `whisper.cpp` (`cuda`, `vulkan`, `metal`, or `--cpu`).
+- Two-pass Whisper inference: Pass 1 (`--no-speech-thold`, `--logprob-thold`, `--beam-size`, `no_context = true`) + Pass 2 gap rescue (`--min-gap`, `BeamSearch(5)`, soft `tanh` boost, hallucination filter).
+- Decoupled source/target widths (`--source-max-chars`, `--max-chars`, auto-detected CJK width `22`, target `18` CJK / `36` other), `--max-secs 4.5`, `--max-lines` (`>= 1`), and `--cps`.
+- v2 number/turn baseline in `src/main.rs`: `char::is_whitespace` (`\u{202F}`), `merge_split_numbers`, `find_suspicious_zero_cues` warning, abbreviation/ellipsis-aware sentence detection, `--cue-gap 0.45`, `--turn-gap 0.25`, `--no-speaker-dashes`.
+- Multilingual RTTM diarization (`--diarize-rttm`, `--speaker-labels`, `parse_rttm`, `assign_speakers`, `build_cues_with_turns`) shared consistently across Pass 1 and Pass 2, plus `scripts/diarize_rttm.sh` (`pyannote.audio` and `sherpa-onnx` placeholder).
 - `.srt` input mode (`subs-rs movie.srt --to ja`) skipping Whisper.
-- `llama-swap` OpenAI-compatible translation (`--to <lang>`) with model auto-pick, short aliases (`plamo3-2b`, `plamo3-8b`, `hy-mt2-7b`, ...), `HyMt` / `PlamoTranslate` / `Chat` prompt routing, and Qwen `:fast` thinking suppression.
-- Movie reading-speed shortening: combined 1-pass for chat models (`qwen3.5*`, `gemma-4*`); synchronous Stage 2 chat pass for MT-only models (`hy-mt2*`, `plamo3*`), plus Japanese kinsoku-aware 2-line wrapping.
+- `llama-swap` OpenAI-compatible translation (`--to <lang>`) with model auto-pick, aliases, `HyMt`/`PlamoTranslate`/`Chat` routing, Qwen `:fast` thinking suppression, span-based `group_budgets`, tightened `split_translated_group` (`max_chars` / `4.0s`), retry whenever `candidate > budget`, and preserved dashed turns + `[S<n>]` labels.
 - VRAM handoff: Whisper context/state drop before calling `llama-swap`, and source `<stem>.srt` is saved first.
-- End-to-end & per-step timing (`TimedStep`, `fmt_dur`, `SUBS_RS_LAUNCH_NS` launcher hook, and `setup.sh` `$SECONDS` breakdown) across all CLI and setup commands.
-- `setup.sh`: live `podman pull` progress, waits for `container_setup_done` with live logs, isolates container Cargo from host `~/.cargo/config.toml` (`sccache`/`mold`), prints per-stage and total timing.
-- Unit tests (`11/11` pass): `english_words_and_lines`, `japanese_has_no_spaces`, `timestamps`, `duration_formatting`, `thread_selection`, `output_paths`, `parse_srt_handles_crlf_and_multiline`, `model_resolution_and_classification`, `clean_output_strips_thinking_and_added_quotes`, `numbered_batch_parsing_and_fallback_detection`, `cue_budget_and_japanese_kinsoku_wrapping`.
+- End-to-end & per-step timing (`TimedStep`, `fmt_dur`, `SUBS_RS_LAUNCH_NS`, `setup.sh`).
 
 ## Known Limitations & Watchouts
-- **End-to-end live `llama-swap` smoke test not yet run:** All translation/shortening logic is unit-tested and compiled cleanly, but not yet exercised against a live running `llama-swap` instance + real `.mp4`/`.srt`.
+- **Live end-to-end diarization + `llama-swap` test pending:** Unit tests cover RTTM parsing/alignment, turn cues, budgets, and label preservation; `sherpa-onnx` CLI flags in `scripts/diarize_rttm.sh` are marked placeholders because `sherpa-onnx` is not installed locally.
+- **Acoustic voice cluster drift:** Long films (whispering, shouting, phone calls) can split/merge speaker clusters; default `- ` dashes + separate cues are recommended for movies while `--speaker-labels` fits interviews/debugging.
 - **Multi-byte UTF-8 split across BPE tokens:** `run()` uses `t.to_str_lossy()` per Whisper token; split multi-byte chars (rare, mainly CJK) become `U+FFFD`. Fix: accumulate raw bytes before UTF-8 decoding.
 - **Full-audio RAM buffering:** `load_audio()` loads the full decoded track into `Vec<f32>` (~220 MiB/hour).
 - **Hardcoded GPU arch:** `setup.sh` sets `CMAKE_CUDA_ARCHITECTURES=86` (RTX 3050 Ti).
@@ -34,8 +34,8 @@ LLM handoff snapshot for `subs-rs` (keep `ARCHITECTURE.md` + `STATUS.md` < 200 l
 - Live translation test: `subs-rs sample.srt --to ja --llm-model hy-mt2-1.8b-q4_k_m`
 
 ## Next Steps
-1. Run `git init` and add `.gitignore` (`/target`).
-2. Smoke-test `subs-rs movie.srt --to ja` against live `llama-swap` with `hy-mt2-1.8b-q4_k_m`, `qwen3.5-4b-q4_k_m`, and `gemma-4-e2b-it-q4_k_m`; tune prompts/CPS budgets if needed.
-3. Verify `plamo-3-translate-*` `chat_template_kwargs` once downloaded into `~/.cache/llama/`.
+1. Run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and `./setup.sh`.
+2. Smoke-test `subs-rs` with `scripts/diarize_rttm.sh` + `--lang fr --to ja` on a short clip with live `llama-swap` (`hy-mt2-1.8b-q4_k_m`, `qwen3.5-4b-q4_k_m`, `gemma-4-e2b-it-q4_k_m`).
+3. Verify `sherpa-onnx` CLI flags once installed locally.
 4. Fix byte-level BPE UTF-8 decoding in `src/main.rs` (`to_bytes()` instead of per-token `to_str_lossy()`).
 5. Auto-detect GPU compute capability in `setup.sh` via `nvidia-smi --query-gpu=compute_cap`.

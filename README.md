@@ -1,6 +1,6 @@
 # subs-rs
 
-Turn speech in any video or audio file into properly timed, readable `.srt` subtitles locally using [`whisper.cpp`](https://github.com/ggerganov/whisper.cpp) via `whisper-rs` (`0.16`), accelerated on NVIDIA GPUs (CUDA), Vulkan GPUs (AMD/Intel/NVIDIA), or CPU.
+Turn speech in any video or audio file into properly timed, readable `.srt` subtitles locally using [`whisper.cpp`](https://github.com/ggerganov/whisper.cpp) via `whisper-rs` (`0.16`), accelerated on NVIDIA GPUs (CUDA), Apple Silicon (Metal), Vulkan GPUs (AMD/Intel/NVIDIA), or CPU.
 
 Includes optional subtitle **translation and movie reading-speed shortening** via any OpenAI-compatible server (such as `llama-swap`), letting you transcribe English speech and produce readable Japanese (or any other language) subtitles in a single command.
 
@@ -23,13 +23,38 @@ After making code changes, rebuild with `./setup.sh` (or `./setup.sh --rebuild` 
 
 ### Direct Cargo Builds
 
-If you already have `cmake`, `clang`/`libclang`, `ffmpeg`, and `curl` installed directly on your machine:
+If you already have `cmake`, `clang`/`libclang`, and `ffmpeg` installed directly on your machine:
 
 ```bash
 cargo build --release                    # CPU only
 cargo build --release --features cuda    # NVIDIA CUDA
 cargo build --release --features vulkan  # Vulkan (AMD Radeon, Intel, NVIDIA)
+cargo build --release --features metal   # Apple Silicon / macOS Metal
 ```
+
+### macOS (Apple Silicon / Metal)
+
+No Distrobox or CUDA container is needed on macOS — build natively with Metal GPU acceleration:
+
+```bash
+# 1. Prerequisites (Xcode Command Line Tools + Homebrew)
+xcode-select --install
+brew install cmake ffmpeg
+
+# 2. Build & install launcher
+cargo build --release --features metal
+mkdir -p ~/.local/bin
+cp target/release/subs-rs ~/.local/bin/subs-rs
+
+# 3. Download the Whisper model (~550 MB)
+mkdir -p ~/.cache/whisper-cpp
+curl -fL --retry 3 -C - --progress-bar \
+  -o ~/.cache/whisper-cpp/ggml-large-v3-turbo-q5_0.bin \
+  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+```
+
+- **Translation (`--to`):** Run `llama-server` / `llama-swap` natively with Metal (Apple Silicon unified memory lets larger models like `plamo3-8b` or `hy-mt2-7b` stay on GPU).
+- **Diarization:** `scripts/diarize_rttm.sh` uses portable `mktemp -d` and automatically selects Apple Silicon MPS (`auto` or `--device mps`) when available.
 
 ## Usage
 
@@ -75,9 +100,24 @@ subs-rs podcast.mp3 -o transcript.srt --cpu
 | `--shorten-model <SHORTEN_MODEL>` | auto-pick chat model | Chat model used to shorten over-budget cues after MT-only models (`hy-mt2*`, `plamo3*`) |
 | `--llm-key <LLM_KEY>` | `$OPENAI_API_KEY` or `~/llm/api-key` | Bearer API key if the server requires one (skipped if `LLM_NO_KEY` or `~/llm/no-key`) |
 | `--no-shorten` | `false` | Skip shortening translated subtitles that exceed movie reading speed |
-| `--max-chars <MAX_CHARS>` | `22` for `ja`/`zh`/`ko`, `42` otherwise | Maximum characters per line (at most 2 lines per subtitle cue) |
+| `--max-chars <MAX_CHARS>` | with `--to`: `18` CJK / `36` other; without `--to`: `22` CJK / `36` other | Target characters per line (or source width when `--to` is omitted) |
+| `--source-max-chars <N>` | `--max-chars` if no `--to`, else `22` CJK / `36` other | Source characters per line (uses Whisper's detected language when `--lang auto`) |
+| `--max-secs <SECS>` | `4.5` | Maximum duration of a single subtitle cue (applied in Pass 1 and Pass 2) |
+| `--max-lines <N>` | `2` | Maximum lines per cue (clamped `>= 1`; `1` forces single-line cues and flushes speaker turns) |
+| `--cps <RATE>` | `6.0` CJK / `15.0` other | Override target translation reading speed in characters per second |
+| `--cue-gap <SECS>` | `0.45` | Pause threshold to start a new subtitle cue |
+| `--turn-gap <SECS>` | `0.25` | Pause threshold to flush on a sentence end or speaker change |
+| `--no-speaker-dashes` | `false` | Flush rapid speaker turns into separate cues instead of `- ` two-speaker cues |
+| `--diarize-rttm <PATH>` | *(none)* | External RTTM speaker diarization file (multilingual: en, fr, ja, hi, es, zh, ...) |
+| `--speaker-labels` | `false` | Prefix RTTM turns with `[S1] `, `[S2] `, ... instead of `- ` dashes (best for interviews/debugging; default `- ` dashes + separate cues recommended for movies) |
+| `--audio-stream <IDX>` | ffmpeg default | Audio track index in multi-track containers (`ffmpeg -map 0:a:<idx>`) |
+| `--normalize-audio` | `false` | Gentle `dynaudnorm` loudness leveling for quiet movie dialogue |
+| `--no-speech-thold <F>` | `0.8` | Whisper Pass 1 no-speech probability threshold |
+| `--logprob-thold <F>` | `-1.5` | Whisper Pass 1 average log-probability threshold |
+| `--beam-size <N>` | `1` | Whisper Pass 1 beam size (`1` greedy, `5` beam search) |
+| `--min-gap <SECS>` | `8.0` | Minimum uncovered gap for Pass 2 recall-biased rescue (`0` disables) |
 | `-o, --out <OUT>` | next to input | Output `.srt` file path |
-| `--cpu` | `false` | Run Whisper on CPU even if compiled with `cuda` or `vulkan` |
+| `--cpu` | `false` | Run Whisper on CPU even if compiled with `cuda`, `vulkan`, or `metal` |
 | `-t, --threads <THREADS>` | `4` on GPU, all cores on `--cpu` | CPU threads for Whisper (capped at 4 on GPU to reduce laptop heat) |
 
 ## Supported Languages (`--lang` and `--to`)
@@ -135,27 +175,27 @@ All 100 language codes supported by `whisper.cpp` (`g_lang`, IDs `0`–`99`):
 
 | Code | Accepted Aliases | Language Name | Default Output | Default Line / Speed Budget |
 | --- | --- | --- | --- | --- |
-| `ja` | `jp`, `jpn`, `japanese` | Japanese | `<stem>.ja.srt` | 22 chars/line · 8 chars/s |
-| `en` | `eng`, `english` | English | `<stem>.en.srt` | 42 chars/line · 18 chars/s |
-| `zh` | `cn`, `zho`, `chi`, `chinese`, `zh-cn`, `zh-hans` | Simplified Chinese | `<stem>.zh.srt` | 22 chars/line · 8 chars/s |
-| `zh-TW` | `zh-hant` | Traditional Chinese | `<stem>.zh-TW.srt` | 22 chars/line · 8 chars/s |
-| `ko` | `kr`, `kor`, `korean` | Korean | `<stem>.ko.srt` | 22 chars/line · 8 chars/s |
-| `fr` | `fra`, `fre`, `french` | French | `<stem>.fr.srt` | 42 chars/line · 18 chars/s |
-| `es` | `spa`, `spanish` | Spanish | `<stem>.es.srt` | 42 chars/line · 18 chars/s |
-| `de` | `deu`, `ger`, `german` | German | `<stem>.de.srt` | 42 chars/line · 18 chars/s |
-| `pt` | `por`, `portuguese` | Portuguese | `<stem>.pt.srt` | 42 chars/line · 18 chars/s |
-| `it` | `ita`, `italian` | Italian | `<stem>.it.srt` | 42 chars/line · 18 chars/s |
-| `ru` | `rus`, `russian` | Russian | `<stem>.ru.srt` | 42 chars/line · 18 chars/s |
-| `th` | `tha`, `thai` | Thai | `<stem>.th.srt` | 42 chars/line · 18 chars/s |
-| `vi` | `vie`, `vietnamese` | Vietnamese | `<stem>.vi.srt` | 42 chars/line · 18 chars/s |
-| `km` | `khm`, `khmer` | Khmer | `<stem>.km.srt` | 42 chars/line · 18 chars/s |
-| `hi` | `hin`, `hindi` | Hindi | `<stem>.hi.srt` | 42 chars/line · 18 chars/s |
-| `ar` | `ara`, `arabic` | Arabic | `<stem>.ar.srt` | 42 chars/line · 18 chars/s |
-| `id` | `ind`, `indonesian` | Indonesian | `<stem>.id.srt` | 42 chars/line · 18 chars/s |
-| `nl` | `nld`, `dut`, `dutch` | Dutch | `<stem>.nl.srt` | 42 chars/line · 18 chars/s |
-| `pl` | `pol`, `polish` | Polish | `<stem>.pl.srt` | 42 chars/line · 18 chars/s |
-| `tr` | `tur`, `turkish` | Turkish | `<stem>.tr.srt` | 42 chars/line · 18 chars/s |
-| `uk` | `ukr`, `ukrainian` | Ukrainian | `<stem>.uk.srt` | 42 chars/line · 18 chars/s |
+| `ja` | `jp`, `jpn`, `japanese` | Japanese | `<stem>.ja.srt` | 18 chars/line · 6 chars/s |
+| `en` | `eng`, `english` | English | `<stem>.en.srt` | 36 chars/line · 15 chars/s |
+| `zh` | `cn`, `zho`, `chi`, `chinese`, `zh-cn`, `zh-hans` | Simplified Chinese | `<stem>.zh.srt` | 18 chars/line · 6 chars/s |
+| `zh-TW` | `zh-hant` | Traditional Chinese | `<stem>.zh-TW.srt` | 18 chars/line · 6 chars/s |
+| `ko` | `kr`, `kor`, `korean` | Korean | `<stem>.ko.srt` | 18 chars/line · 6 chars/s |
+| `fr` | `fra`, `fre`, `french` | French | `<stem>.fr.srt` | 36 chars/line · 15 chars/s |
+| `es` | `spa`, `spanish` | Spanish | `<stem>.es.srt` | 36 chars/line · 15 chars/s |
+| `de` | `deu`, `ger`, `german` | German | `<stem>.de.srt` | 36 chars/line · 15 chars/s |
+| `pt` | `por`, `portuguese` | Portuguese | `<stem>.pt.srt` | 36 chars/line · 15 chars/s |
+| `it` | `ita`, `italian` | Italian | `<stem>.it.srt` | 36 chars/line · 15 chars/s |
+| `ru` | `rus`, `russian` | Russian | `<stem>.ru.srt` | 36 chars/line · 15 chars/s |
+| `th` | `tha`, `thai` | Thai | `<stem>.th.srt` | 36 chars/line · 15 chars/s |
+| `vi` | `vie`, `vietnamese` | Vietnamese | `<stem>.vi.srt` | 36 chars/line · 15 chars/s |
+| `km` | `khm`, `khmer` | Khmer | `<stem>.km.srt` | 36 chars/line · 15 chars/s |
+| `hi` | `hin`, `hindi` | Hindi | `<stem>.hi.srt` | 36 chars/line · 15 chars/s |
+| `ar` | `ara`, `arabic` | Arabic | `<stem>.ar.srt` | 36 chars/line · 15 chars/s |
+| `id` | `ind`, `indonesian` | Indonesian | `<stem>.id.srt` | 36 chars/line · 15 chars/s |
+| `nl` | `nld`, `dut`, `dutch` | Dutch | `<stem>.nl.srt` | 36 chars/line · 15 chars/s |
+| `pl` | `pol`, `polish` | Polish | `<stem>.pl.srt` | 36 chars/line · 15 chars/s |
+| `tr` | `tur`, `turkish` | Turkish | `<stem>.tr.srt` | 36 chars/line · 15 chars/s |
+| `uk` | `ukr`, `ukrainian` | Ukrainian | `<stem>.uk.srt` | 36 chars/line · 15 chars/s |
 
 > **Other languages:** `--to` is open-ended — you can pass any English language name (e.g. `--to swedish`, `--to tagalog`) with `hy-mt2-*`, `qwen3.5-*`, or `gemma-4-*`. For `plamo3-*`, prefer ISO language codes because PLaMo's Jinja template expects `target_lang` codes.
 
@@ -223,17 +263,20 @@ Inference uses greedy decoding (`best_of: 1`), token-level timestamps (`token_ti
 ### Script-aware sub-word joining (`tokens_to_words` & `no_space_script`)
 Whisper emits BPE sub-word tokens in 10 ms units. `subs-rs` strips special tokens (`[_...]`, `<|...|>`), joins continuation sub-words for space-delimited scripts, and keeps spaceless scripts (Japanese, Chinese, Thai, Khmer, Lao, Burmese) joined without artificial spaces. Korean Hangul is excluded because Korean uses spaces.
 
-### Readable subtitle pacing (`build_cues`)
-Words are grouped into cues of at most **2 lines × `--max-chars`**, splitting on pauses (`> 0.8s`), max duration (`6.0s`), or sentence endings (`. ? ! 。 ？ ！`) on the second line. A post-pass enforces `0.7s` minimum display time and clamps cue ends to `next_start - 0.05s` so subtitles never flicker or overlap.
+### Readable subtitle pacing & multilingual speaker separation (`build_cues_with_turns`)
+Words are grouped into cues of at most **`--max-lines` lines × `--source-max-chars`** (default `2` lines, `22` CJK / `36` other; `4.5s` max duration), splitting on pauses (`--cue-gap`, default `0.45s`), sentence endings (ignoring ellipses and abbreviations like `M.`, `Mme.`, `Dr.`), or speaker changes (`--turn-gap`, default `0.25s`). Pass `--diarize-rttm movie.rttm` (generated via `scripts/diarize_rttm.sh` with `pyannote.audio` or `sherpa-onnx`) for multilingual per-speaker separation across English, French, Japanese, Hindi, Spanish, and Chinese without bloating the Rust binary. Rapid speaker turns combine with `- ` dashes (or flush with `--no-speaker-dashes` / `--max-lines 1`), and `--speaker-labels` prefixes normalized `[S1] `, `[S2] `, ... tags (recommended for interviews/debugging; default `- ` dashes + separate cues work best for movies). A post-pass enforces `0.7s` minimum display time and clamps cue ends to `next_start - 0.05s`.
+
+See [HOWTO.md](./HOWTO.md) for RTTM generation and 1-pass / 2-pass command examples.
 
 ### Adaptive LLM translation & movie-speed shortening (`src/translate.rs`)
 Because different local translation models have different capabilities, `subs-rs` adapts automatically based on model class:
 
-- **Chat/instruct models (`qwen3.5-*`, `gemma-4-*`, …):** Translates in contextual batches of 10 cues (with 2 prior cues for dialogue continuity) and condenses each cue to its movie reading-speed character budget in the **same pass**. Any cue still over budget is shortened immediately on the same loaded model. For Qwen thinking models, it uses `:fast` automatically (falling back to `chat_template_kwargs.enable_thinking = false`) to skip thinking tokens.
+- **Chat/instruct models (`qwen3.5-*`, `gemma-4-*`, …):** Translates in contextual batches of 10 sentence groups (with 2 prior cues for dialogue continuity) and condenses each group to its span-based movie reading-speed character budget in the **same pass**. Any cue still over budget is shortened immediately on the same loaded model (with one tighter retry if still above budget). For Qwen thinking models, it uses `:fast` automatically (falling back to `chat_template_kwargs.enable_thinking = false`) to skip thinking tokens.
 - **Dedicated MT specialists (`hy-mt2-*`, `plamo3-*`):** Runs **two synchronous stages** so `llama-swap` swaps models at most once:
-  1. Translates every cue with each specialist's native format — Tencent's contextual prompt for `Hy-MT2`, or multi-turn `(user, assistant)` context + `chat_template_kwargs.target_lang` for `PLaMo-3 Translate`.
-  2. Checks every translated cue against the reading-speed budget (`8 chars/s` CJK, `18 chars/s` otherwise, capped at `2 × --max-chars`) and shortens only over-budget cues with `--shorten-model` (auto-picking an installed chat model like `qwen3.5-4b-q4_k_m` or `gemma-4-e2b-it-q4_k_m`).
-- **Balanced 2-line wrapping:** Re-wraps translated cues near midpoint with Japanese kinsoku rules so lines never start with punctuation or small kana (`。、」っゃ…`).
+  1. Translates every sentence group with each specialist's native format — Tencent's contextual prompt for `Hy-MT2`, or multi-turn `(user, assistant)` context + `chat_template_kwargs.target_lang` for `PLaMo-3 Translate`.
+  2. Splits multi-cue groups back onto original timestamps (`split_translated_group`), checks every cue against the reading-speed budget (`6 chars/s` floor `10` CJK, `15 chars/s` floor `18` other, override via `--cps`, capped at `max_lines × max_chars`), and shortens only over-budget cues with `--shorten-model`.
+- **Speaker & number preservation:** Dashed dialogue cues (`- ...\n- ...`) and `[S<n>] ` labels stay isolated across grouping, translation, and shortening; numeric groups (`1 000`, `1,000`, `10000`) are never split mid-number.
+- **Balanced wrapping:** Re-wraps translated cues near midpoint with universal script-aware punctuation/combining-mark rules and Japanese kinsoku avoidance (or flattens to a single line when `--max-lines 1`).
 
 ### End-to-end and per-step timing (`TimedStep` & `fmt_dur`)
 Every `subs-rs` run (and `./setup.sh`) tracks live elapsed time during long operations and prints a structured `Timing:` breakdown at the end — covering container/GPU launch (when invoked via the `~/.local/bin/subs-rs` launcher via `SUBS_RS_LAUNCH_NS`), `ffmpeg` audio decode, Whisper model load, transcription (with real-time factor), cue building / SRT parsing, translation, movie-speed shortening, SRT writing, and total start-to-end wall-clock duration (even on errors).

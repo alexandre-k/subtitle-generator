@@ -2,6 +2,9 @@
 //!
 //! - Groups consecutive cues that belong to the same sentence before translating so that
 //!   timestamp cuts mid-sentence are not translated as separate sentences.
+//! - Preserves multi-speaker dialogue cues (`- ...\n- ...`) across grouping, translation,
+//!   shortening, and line wrapping.
+//! - Never breaks inside numeric groups (`1 000`, `1,000`, `10000`) when splitting or wrapping.
 //! - Chat/instruct models (qwen3.5, gemma-4, ...): translates in contextual batches and
 //!   condenses to movie reading speed in the same pass, with a safety-net shortening pass on the
 //!   same loaded model for any cue that is still too long.
@@ -9,11 +12,11 @@
 //!   using each model's native format, then shortens only over-budget cues in Stage 2 using a
 //!   chat model (swapping models on llama-swap at most once).
 
+use reqwest::blocking::Client;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const BATCH_SIZE: usize = 10;
 const CONTEXT_CUES: usize = 2;
@@ -27,6 +30,22 @@ pub struct LlmConfig {
     pub shorten_model: Option<String>,
     pub api_key: Option<String>,
     pub no_shorten: bool,
+    pub target_cps: Option<f64>,
+    pub max_lines: usize,
+}
+
+impl Default for LlmConfig {
+    fn default() -> Self {
+        Self {
+            url: default_llm_url(),
+            model: None,
+            shorten_model: None,
+            api_key: None,
+            no_shorten: false,
+            target_cps: None,
+            max_lines: 2,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +62,10 @@ struct SentenceGroup {
     source: String,
     /// Original (start, end, char_len) of each cue in this group.
     cues: Vec<(f64, f64, usize)>,
+    /// Populated when the cue represents 2+ dashed speaker turns that must stay on separate lines.
+    dialogue_turns: Option<Vec<String>>,
+    /// Optional normalized speaker label prefix (e.g. `"[S1]"`), stripped before LLM calls.
+    speaker_label: Option<String>,
 }
 
 pub fn default_llm_url() -> String {
@@ -143,7 +166,10 @@ pub fn parse_lang(s: &str) -> (&'static str, String) {
 }
 
 pub fn is_cjk_code(code: &str) -> bool {
-    matches!(code, "ja" | "zh" | "zh-TW" | "ko")
+    matches!(
+        code.trim().to_ascii_lowercase().as_str(),
+        "ja" | "zh" | "zh-tw" | "ko"
+    )
 }
 
 pub fn classify_model(model_id: &str) -> ModelKind {
@@ -351,16 +377,148 @@ pub fn visible_chars(s: &str) -> usize {
     s.chars().filter(|c| *c != '\n' && *c != '\r').count()
 }
 
-pub fn cue_char_limit(start: f64, end: f64, max_chars: usize, is_cjk: bool) -> usize {
-    let hard_cap = (max_chars * 2).max(1);
+pub fn cue_char_limit(
+    start: f64,
+    end: f64,
+    max_chars: usize,
+    is_cjk: bool,
+    target_cps: Option<f64>,
+    max_lines: usize,
+) -> usize {
+    let hard_cap = (max_chars * max_lines.max(1)).max(1);
     let dur = (end - start).max(1.0);
-    let cps = if is_cjk { 8.0 } else { 18.0 };
+    let cps = target_cps
+        .filter(|&c| c.is_finite() && c > 0.0)
+        .unwrap_or(if is_cjk { 6.0 } else { 15.0 });
     let floor = if is_cjk {
-        12.min(hard_cap)
+        10.min(hard_cap)
     } else {
-        22.min(hard_cap)
+        18.min(hard_cap)
     };
     ((dur * cps).ceil() as usize).max(floor).min(hard_cap)
+}
+
+fn group_char_limit(
+    g: &SentenceGroup,
+    max_chars: usize,
+    is_cjk: bool,
+    target_cps: Option<f64>,
+    max_lines: usize,
+) -> usize {
+    cue_char_limit(g.start, g.end, max_chars, is_cjk, target_cps, max_lines).max(1)
+}
+
+/// Detects a leading normalized speaker tag like `"[S1] "` (must start with `[S<digits>]` followed
+/// by whitespace or end-of-string). Returns `(Some("[S1]"), body)` or `(None, original)`.
+pub fn split_speaker_label(text: &str) -> (Option<&str>, &str) {
+    let trimmed = text.trim_start();
+    let Some(after_open) = trimmed.strip_prefix("[S") else {
+        return (None, text);
+    };
+    let Some(close_idx) = after_open.find(']') else {
+        return (None, text);
+    };
+    let digits = &after_open[..close_idx];
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return (None, text);
+    }
+    let tag_end = 2 + close_idx + 1;
+    let rest = &trimmed[tag_end..];
+    if rest.is_empty() {
+        return (Some(&trimmed[..tag_end]), "");
+    }
+    if rest.chars().next().is_some_and(char::is_whitespace) {
+        return (Some(&trimmed[..tag_end]), rest.trim_start());
+    }
+    (None, text)
+}
+
+fn attach_speaker_label(label: Option<&str>, text: &str) -> String {
+    let trimmed = text.trim();
+    if let Some(tag) = label {
+        if !trimmed.is_empty() {
+            let (_, body) = split_speaker_label(trimmed);
+            let clean_body = body.trim();
+            if clean_body.is_empty() {
+                return tag.to_string();
+            }
+            return format!("{tag} {clean_body}");
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Returns true for a line beginning with a subtitle dialogue dash (`- `, `— `, `– `, `－`).
+fn strip_dialogue_dash(line: &str) -> Option<&str> {
+    let t = line.trim_start();
+    if let Some(rest) = t.strip_prefix('－') {
+        return Some(rest.trim());
+    }
+    for prefix in ["- ", "— ", "– "] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            return Some(rest.trim());
+        }
+    }
+    None
+}
+
+/// Returns `Some(turns)` when a cue contains 2+ speaker lines marked with dialogue dashes.
+fn split_dialogue_cue(text: &str) -> Option<Vec<String>> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.len() < 2 {
+        return None;
+    }
+    let stripped: Vec<String> = lines
+        .iter()
+        .filter_map(|l| strip_dialogue_dash(l).map(|r| r.to_string()))
+        .collect();
+    if stripped.len() == lines.len() && stripped.iter().all(|s| !s.is_empty()) {
+        Some(stripped)
+    } else {
+        None
+    }
+}
+
+fn format_dialogue_turns(turns: &[String]) -> String {
+    turns
+        .iter()
+        .map(|t| {
+            let clean = strip_dialogue_dash(t).unwrap_or(t.trim());
+            format!("- {clean}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Prevents splitting inside numbers such as `1000`, `1 000`, `1\u{202F}000`, `1,000`, or `3.14`.
+fn is_inside_number(chars: &[char], i: usize) -> bool {
+    if i == 0 || i >= chars.len() {
+        return false;
+    }
+    let prev = chars[i - 1];
+    let next = chars[i];
+    if prev.is_ascii_digit() && next.is_ascii_digit() {
+        return true;
+    }
+    if prev.is_ascii_digit()
+        && (next.is_whitespace() || matches!(next, ',' | '.'))
+        && i + 1 < chars.len()
+        && chars[i + 1].is_ascii_digit()
+    {
+        return true;
+    }
+    if (prev.is_whitespace() || matches!(prev, ',' | '.'))
+        && next.is_ascii_digit()
+        && i >= 2
+        && chars[i - 2].is_ascii_digit()
+    {
+        return true;
+    }
+    false
 }
 
 /// Returns true for characters that should not start a new line or subtitle cue
@@ -370,24 +528,23 @@ fn is_no_line_start(c: char) -> bool {
     let cp = c as u32;
 
     // 1. Combining marks, vowel signs, diacritics, and variation selectors
-    // (prevents splitting a base letter from its accent/matra/harakat/tone mark)
     let is_combining_or_mark = matches!(
         cp,
-        0x0300..=0x036F   // Combining Diacritical Marks (Latin, Greek, Cyrillic, Vietnamese)
-        | 0x0483..=0x0489 // Cyrillic combining marks
-        | 0x0591..=0x05BD | 0x05BF | 0x05C1..=0x05C2 | 0x05C4..=0x05C5 | 0x05C7 // Hebrew niqqud/cantillation
-        | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06DC | 0x06DF..=0x06E4 | 0x06E7..=0x06E8 | 0x06EA..=0x06ED // Arabic/Persian/Urdu
-        | 0x0900..=0x0903 | 0x093A..=0x094F | 0x0951..=0x0957 | 0x0962..=0x0963 // Devanagari
-        | 0x0981..=0x0983 | 0x09BC | 0x09BE..=0x09CD | 0x09D7 | 0x09E2..=0x09E3 // Bengali
-        | 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E // Thai
-        | 0x0EB1 | 0x0EB4..=0x0EBC | 0x0EC8..=0x0ECD // Lao
-        | 0x17B4..=0x17D3 // Khmer
-        | 0x1AB0..=0x1AFF // Combining Diacritical Marks Extended
-        | 0x1DC0..=0x1DFF // Combining Diacritical Marks Supplement
-        | 0x20D0..=0x20FF // Combining Diacritical Marks for Symbols
-        | 0xFE00..=0xFE0F // Variation Selectors
-        | 0xFE20..=0xFE2F // Combining Half Marks
-        | 0x3099..=0x309A // Japanese combining dakuten/handakuten
+        0x0300..=0x036F
+        | 0x0483..=0x0489
+        | 0x0591..=0x05BD | 0x05BF | 0x05C1..=0x05C2 | 0x05C4..=0x05C5 | 0x05C7
+        | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06DC | 0x06DF..=0x06E4 | 0x06E7..=0x06E8 | 0x06EA..=0x06ED
+        | 0x0900..=0x0903 | 0x093A..=0x094F | 0x0951..=0x0957 | 0x0962..=0x0963
+        | 0x0981..=0x0983 | 0x09BC | 0x09BE..=0x09CD | 0x09D7 | 0x09E2..=0x09E3
+        | 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E
+        | 0x0EB1 | 0x0EB4..=0x0EBC | 0x0EC8..=0x0ECD
+        | 0x17B4..=0x17D3
+        | 0x1AB0..=0x1AFF
+        | 0x1DC0..=0x1DFF
+        | 0x20D0..=0x20FF
+        | 0xFE00..=0xFE0F
+        | 0xFE20..=0xFE2F
+        | 0x3099..=0x309A
     );
     if is_combining_or_mark {
         return true;
@@ -396,25 +553,101 @@ fn is_no_line_start(c: char) -> bool {
     // 2. Universal sentence/clause punctuation, closing brackets/quotes, and script-specific marks
     matches!(
         c,
-        // ASCII / Latin / general punctuation
-        '.' | ',' | '!' | '?' | ':' | ';' | ')' | ']' | '}' | '%' | '…' | '·' | '—' | '–'
-        | '»' | '›' | '”' | '’' | '′' | '″' | '‰' | '‽'
-        // CJK / fullwidth punctuation & closing delimiters
-        | '。' | '、' | '，' | '．' | '！' | '？' | '：' | '；' | 'ー' | '〜' | '～'
-        | '」' | '』' | '）' | '】' | '〉' | '》' | '〕' | '〗' | '〙' | '〛' | '｝' | '］'
-        | '々' | 'ゝ' | 'ゞ' | 'ヽ' | 'ヾ'
-        // Arabic / Persian / Urdu
-        | '،' | '؛' | '؟' | '۔' | '٪'
-        // Indic (Devanagari, etc.)
-        | '।' | '॥' | '॰'
-        // Thai / Khmer / Lao / Myanmar
-        | 'ๆ' | 'ฯ' | '៖' | '។' | '៕' | '။' | '၊'
-        // Armenian / Ethiopic / Tibetan / Greek
-        | '։' | '՜' | '՞' | '፣' | '፤' | '።' | '་' | '།' | '༎'
-        // Japanese small kana (still respected for Japanese without affecting other scripts)
-        | 'っ' | 'ゃ' | 'ゅ' | 'ょ' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ'
-        | 'ッ' | 'ャ' | 'ュ' | 'ョ' | 'ァ' | 'ィ' | 'ゥ' | 'ェ' | 'ォ'
-        | 'ゎ' | 'ヮ' | 'ヵ' | 'ヶ'
+        '.' | ','
+            | '!'
+            | '?'
+            | ':'
+            | ';'
+            | ')'
+            | ']'
+            | '}'
+            | '%'
+            | '…'
+            | '·'
+            | '—'
+            | '–'
+            | '»'
+            | '›'
+            | '”'
+            | '’'
+            | '′'
+            | '″'
+            | '‰'
+            | '‽'
+            | '。'
+            | '、'
+            | '，'
+            | '．'
+            | '！'
+            | '？'
+            | '：'
+            | '；'
+            | 'ー'
+            | '〜'
+            | '～'
+            | '」'
+            | '』'
+            | '）'
+            | '】'
+            | '〉'
+            | '》'
+            | '〕'
+            | '〗'
+            | '〙'
+            | '〛'
+            | '｝'
+            | '］'
+            | '々'
+            | 'ゝ'
+            | 'ゞ'
+            | 'ヽ'
+            | 'ヾ'
+            | '،'
+            | '؛'
+            | '؟'
+            | '۔'
+            | '٪'
+            | '।'
+            | '॥'
+            | '॰'
+            | 'ๆ'
+            | 'ฯ'
+            | '៖'
+            | '។'
+            | '៕'
+            | '။'
+            | '၊'
+            | '։'
+            | '՜'
+            | '՞'
+            | '፣'
+            | '፤'
+            | '።'
+            | '་'
+            | '།'
+            | '༎'
+            | 'っ'
+            | 'ゃ'
+            | 'ゅ'
+            | 'ょ'
+            | 'ぁ'
+            | 'ぃ'
+            | 'ぅ'
+            | 'ぇ'
+            | 'ぉ'
+            | 'ッ'
+            | 'ャ'
+            | 'ュ'
+            | 'ョ'
+            | 'ァ'
+            | 'ィ'
+            | 'ゥ'
+            | 'ェ'
+            | 'ォ'
+            | 'ゎ'
+            | 'ヮ'
+            | 'ヵ'
+            | 'ヶ'
     )
 }
 
@@ -422,16 +655,45 @@ fn is_no_line_start(c: char) -> bool {
 fn is_break_after_punct(c: char) -> bool {
     matches!(
         c,
-        ' ' | '\u{3000}' | '\t'
-        | ',' | ';' | ':' | '.' | '!' | '?' | '…' | '—' | '–'
-        | '、' | '。' | '，' | '．' | '！' | '？' | '：' | '；'
-        | '،' | '؛' | '؟' | '۔'           // Arabic / Persian / Urdu
-        | '।' | '॥'                       // Indic
-        | '።' | '፣' | '፤'                 // Ethiopic
-        | '។' | '៕' | '៖'                 // Khmer
-        | '။' | '၊'                       // Myanmar
-        | '։' | '՜' | '՞'                 // Armenian
-        | '་' | '།' | '༎' // Tibetan
+        ' ' | '\u{3000}'
+            | '\t'
+            | ','
+            | ';'
+            | ':'
+            | '.'
+            | '!'
+            | '?'
+            | '…'
+            | '—'
+            | '–'
+            | '、'
+            | '。'
+            | '，'
+            | '．'
+            | '！'
+            | '？'
+            | '：'
+            | '；'
+            | '،'
+            | '؛'
+            | '؟'
+            | '۔'
+            | '।'
+            | '॥'
+            | '።'
+            | '፣'
+            | '፤'
+            | '។'
+            | '៕'
+            | '៖'
+            | '။'
+            | '၊'
+            | '։'
+            | '՜'
+            | '՞'
+            | '་'
+            | '།'
+            | '༎'
     )
 }
 
@@ -466,14 +728,8 @@ fn ends_sentence(s: &str) -> bool {
         )
     });
     trimmed.ends_with([
-        '.', '?', '!', '…', '。', '？', '！', // CJK
-        '؟', '۔', // Arabic / Urdu
-        '।', '॥', // Indic
-        '።', // Ethiopic
-        '៕', // Khmer
-        '။', // Myanmar
-        '։', '՜', '՞', // Armenian
-        '།', '༎', // Tibetan
+        '.', '?', '!', '…', '。', '？', '！', '؟', '۔', '।', '॥', '።', '៕', '။', '։', '՜', '՞',
+        '།', '༎',
     ])
 }
 
@@ -484,11 +740,31 @@ fn group_into_sentences(
 ) -> Vec<SentenceGroup> {
     let mut groups: Vec<SentenceGroup> = Vec::new();
     for &(s, e, ref text) in cues {
-        let flat = flatten_source(text);
+        let dialogue_turns = split_dialogue_cue(text);
+        if dialogue_turns.is_some() {
+            let flat = flatten_source(text);
+            let char_len = flat.chars().count();
+            groups.push(SentenceGroup {
+                start: s,
+                end: e,
+                source: flat,
+                cues: vec![(s, e, char_len)],
+                dialogue_turns,
+                speaker_label: None,
+            });
+            continue;
+        }
+
+        let (label, body) = split_speaker_label(text);
+        let flat = flatten_source(body);
         let char_len = flat.chars().count();
 
         let should_merge = groups.last().is_some_and(|g| {
-            g.cues.len() < max_group_cues && (s - g.end) <= max_gap && !ends_sentence(&g.source)
+            g.dialogue_turns.is_none()
+                && g.speaker_label.as_deref() == label
+                && g.cues.len() < max_group_cues
+                && (s - g.end) <= max_gap
+                && !ends_sentence(&g.source)
         });
 
         if should_merge {
@@ -508,6 +784,8 @@ fn group_into_sentences(
                 end: e,
                 source: flat,
                 cues: vec![(s, e, char_len)],
+                dialogue_turns: None,
+                speaker_label: label.map(str::to_string),
             });
         }
     }
@@ -524,7 +802,7 @@ fn best_split_index(chars: &[char], target: usize, lo: usize, hi: usize, spacele
     for i in lo..=hi {
         let prev = chars[i - 1];
         let next = chars[i];
-        if is_no_line_start(next) {
+        if is_no_line_start(next) || is_inside_number(chars, i) {
             continue;
         }
         let dist = (i as i64 - target as i64).abs();
@@ -552,22 +830,39 @@ fn split_translated_group(
     group: &SentenceGroup,
     max_chars: usize,
 ) -> Vec<(f64, f64, String)> {
+    // Keep multi-speaker dialogue cues intact on separate lines.
+    if group.dialogue_turns.is_some() {
+        return vec![(group.start, group.end, translated.trim().to_string())];
+    }
+
+    let label_ref = group.speaker_label.as_deref();
+    let label_len = label_ref.map_or(0, |l| l.chars().count() + 1);
     let flat = flatten_source(translated);
     let k = group.cues.len();
     if k <= 1 || flat.is_empty() {
-        return vec![(group.start, group.end, flat)];
+        return vec![(
+            group.start,
+            group.end,
+            attach_speaker_label(label_ref, &flat),
+        )];
     }
 
     let chars: Vec<char> = flat.chars().collect();
     let total_chars = chars.len();
-    // If the translated sentence is too short to split into k meaningful cues, keep it together.
     if total_chars < k * 4 {
-        return vec![(group.start, group.end, flat)];
+        return vec![(
+            group.start,
+            group.end,
+            attach_speaker_label(label_ref, &flat),
+        )];
     }
 
-    // If the whole sentence fits comfortably in a single cue and duration is short enough, keep it as one cue.
-    if total_chars <= max_chars * 2 && (group.end - group.start) <= 7.0 {
-        return vec![(group.start, group.end, flat)];
+    if total_chars + label_len <= max_chars && (group.end - group.start) <= 4.0 {
+        return vec![(
+            group.start,
+            group.end,
+            attach_speaker_label(label_ref, &flat),
+        )];
     }
 
     let spaceless = crate::no_space_script(&flat);
@@ -578,8 +873,7 @@ fn split_translated_group(
     let mut start_idx = 0usize;
     let mut cum_weight = 0.0f64;
 
-    for i in 0..k {
-        let (cue_start, cue_end, cue_src_len) = group.cues[i];
+    for (i, &(cue_start, cue_end, cue_src_len)) in group.cues.iter().enumerate().take(k) {
         let is_last = i + 1 == k;
 
         let end_idx = if is_last {
@@ -600,21 +894,55 @@ fn split_translated_group(
         };
 
         let slice: String = chars[start_idx..end_idx].iter().collect();
-        let trimmed = slice.trim().to_string();
+        let trimmed = slice.trim();
         if !trimmed.is_empty() {
-            result.push((cue_start, cue_end, trimmed));
+            result.push((cue_start, cue_end, attach_speaker_label(label_ref, trimmed)));
         }
         start_idx = end_idx;
     }
 
     if result.is_empty() {
-        vec![(group.start, group.end, flat)]
+        vec![(
+            group.start,
+            group.end,
+            attach_speaker_label(label_ref, &flat),
+        )]
     } else {
         result
     }
 }
 
-pub fn wrap_cue_text(text: &str, max_chars: usize) -> String {
+pub fn wrap_cue_text(text: &str, max_chars: usize, max_lines: usize) -> String {
+    let max_lines = max_lines.max(1);
+    if max_lines == 1 {
+        let parts: Vec<&str> = text
+            .lines()
+            .flat_map(|l| l.split(" / "))
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        if parts.is_empty() {
+            return String::new();
+        }
+        let mut joined = String::new();
+        for part in parts {
+            if !joined.is_empty() {
+                let needs_space = part.starts_with("- ")
+                    || (!crate::no_space_script(&joined) && !crate::no_space_script(part));
+                if needs_space {
+                    joined.push(' ');
+                }
+            }
+            joined.push_str(part);
+        }
+        return joined;
+    }
+
+    // Preserve multi-speaker dialogue cues on separate dashed lines instead of flattening them.
+    if let Some(turns) = split_dialogue_cue(text) {
+        return format_dialogue_turns(&turns);
+    }
+
     let max_chars = max_chars.max(4);
     let existing: Vec<&str> = text
         .lines()
@@ -625,7 +953,7 @@ pub fn wrap_cue_text(text: &str, max_chars: usize) -> String {
     if existing.is_empty() {
         return String::new();
     }
-    if existing.len() <= 2 && existing.iter().all(|l| l.chars().count() <= max_chars) {
+    if existing.len() <= max_lines && existing.iter().all(|l| l.chars().count() <= max_chars) {
         return existing.join("\n");
     }
     let sep = if existing.iter().any(|l| crate::no_space_script(l)) {
@@ -639,10 +967,20 @@ pub fn wrap_cue_text(text: &str, max_chars: usize) -> String {
     if total <= max_chars {
         return flat;
     }
+    let label_end = split_speaker_label(&flat)
+        .0
+        .map_or(0, |t| t.chars().count() + 1)
+        .min(total);
     let mid = total / 2;
     let spaceless = crate::no_space_script(&flat);
-    let min_split = total.saturating_sub(max_chars).max(1);
+    let floor_split = if label_end < total {
+        label_end.max(1)
+    } else {
+        1
+    };
+    let min_split = total.saturating_sub(max_chars).max(floor_split);
     let max_split = max_chars.min(total - 1);
+    let has_ja = has_japanese_kana(&flat);
 
     let best_in_range = |lo: usize, hi: usize| -> Option<usize> {
         if lo > hi {
@@ -652,10 +990,7 @@ pub fn wrap_cue_text(text: &str, max_chars: usize) -> String {
         for i in lo..=hi {
             let prev = chars[i - 1];
             let next = chars[i];
-
-            let has_ja = has_japanese_kana(&flat);
-            // inside best_in_range:
-            if is_no_line_start(next) {
+            if is_no_line_start(next) || is_inside_number(&chars, i) {
                 continue;
             }
             let dist = (i as i64 - mid as i64).abs();
@@ -679,8 +1014,8 @@ pub fn wrap_cue_text(text: &str, max_chars: usize) -> String {
     };
 
     let split = best_in_range(min_split, max_split)
-        .or_else(|| best_in_range(1, total - 1))
-        .unwrap_or(mid.max(1).min(total - 1));
+        .or_else(|| best_in_range(floor_split, total - 1))
+        .unwrap_or(mid.max(floor_split).min(total - 1));
 
     let left: String = chars[..split].iter().collect();
     let right: String = chars[split..].iter().collect();
@@ -768,74 +1103,49 @@ fn flatten_source(s: &str) -> String {
     lines.join(sep)
 }
 
-fn curl_request(
-    url: &str,
-    api_key: Option<&str>,
-    body: Option<&str>,
-) -> Result<(u16, String), String> {
-    let mut cmd = Command::new("curl");
-    cmd.args([
-        "-sS",
-        "--connect-timeout",
-        "10",
-        "--max-time",
-        "600",
-        "-w",
-        "\n%{http_code}",
-    ]);
-    if let Some(k) = api_key {
-        cmd.args(["-H", &format!("Authorization: Bearer {k}")]);
-    }
-    if body.is_some() {
-        cmd.args([
-            "-H",
-            "Content-Type: application/json",
-            "--data-binary",
-            "@-",
-        ]);
-        cmd.stdin(Stdio::piped());
-    }
-    cmd.arg(url).stdout(Stdio::piped()).stderr(Stdio::piped());
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("could not run curl ({e}); install curl to use --to"))?;
-    if let Some(b) = body {
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(b.as_bytes())
-                .map_err(|e| format!("failed sending request to LLM server: {e}"))?;
-        }
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(format!("could not reach LLM server at {url}: {err}"));
-    }
-    let raw = String::from_utf8_lossy(&out.stdout);
-    let (resp_body, code_str) = raw.rsplit_once('\n').unwrap_or(("", raw.trim()));
-    let status: u16 = code_str.trim().parse().unwrap_or(0);
-    Ok((status, resp_body.to_string()))
-}
-
 struct LlmClient {
+    http: Client,
     base_url: String,
     api_key: Option<String>,
     fast_unsupported: bool,
 }
 
 impl LlmClient {
-    fn new(base_url: String, api_key: Option<String>) -> Self {
-        Self {
+    fn new(base_url: String, api_key: Option<String>) -> Result<Self, String> {
+        let http = Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(600))
+            .build()
+            .map_err(|e| format!("could not initialize HTTP client: {e}"))?;
+        Ok(Self {
+            http,
             base_url,
             api_key,
             fast_unsupported: false,
+        })
+    }
+
+    fn request(&self, url: &str, payload: Option<&Value>) -> Result<(u16, String), String> {
+        let mut req = match payload {
+            Some(body) => self.http.post(url).json(body),
+            None => self.http.get(url),
+        };
+        if let Some(ref k) = self.api_key {
+            req = req.bearer_auth(k);
         }
+        let resp = req
+            .send()
+            .map_err(|e| format!("could not reach LLM server at {url}: {e}"))?;
+        let status = resp.status().as_u16();
+        let text = resp
+            .text()
+            .map_err(|e| format!("failed reading response from {url}: {e}"))?;
+        Ok((status, text))
     }
 
     fn list_models(&self) -> Result<Vec<String>, String> {
         let url = format!("{}/models", self.base_url);
-        let (status, body) = curl_request(&url, self.api_key.as_deref(), None)?;
+        let (status, body) = self.request(&url, None)?;
         if !(200..300).contains(&status) {
             return Err(format!("GET {url} returned HTTP {status}: {}", body.trim()));
         }
@@ -910,9 +1220,7 @@ impl LlmClient {
             payload["chat_template_kwargs"] = Value::Object(kwargs);
         }
         let url = format!("{}/chat/completions", self.base_url);
-        let body = serde_json::to_string(&payload).map_err(|e| (0, e.to_string()))?;
-        let (status, resp) =
-            curl_request(&url, self.api_key.as_deref(), Some(&body)).map_err(|e| (0, e))?;
+        let (status, resp) = self.request(&url, Some(&payload)).map_err(|e| (0, e))?;
         if !(200..300).contains(&status) {
             return Err((status, resp.trim().chars().take(400).collect()));
         }
@@ -996,11 +1304,11 @@ fn translate_chat_batch(
 ) -> Result<Vec<Option<String>>, String> {
     let system = if shorten {
         format!(
-            "You are a professional movie subtitle translator. Translate each numbered sentence into natural, concise {tgt_name} subtitles that fit comfortably within each item's max character count for comfortable reading on screen. Output ONLY the numbered translations as `[1] ...`, `[2] ...`, one line per item (use `/` if you want a line break). No explanations or quotes."
+            "You are a professional movie subtitle translator. Translate each numbered sentence into natural, concise {tgt_name} subtitles that fit comfortably within each item's max character count for comfortable reading on screen. Output ONLY the numbered translations as `[1] ...`, `[2] ...`, one line per item (use `/` if you want a line break). Preserve numbers accurately. No explanations or quotes."
         )
     } else {
         format!(
-            "You are a professional movie subtitle translator. Translate each numbered sentence into natural {tgt_name} subtitles. Output ONLY the numbered translations as `[1] ...`, `[2] ...`, one line per item (use `/` if you want a line break). No explanations or quotes."
+            "You are a professional movie subtitle translator. Translate each numbered sentence into natural {tgt_name} subtitles. Output ONLY the numbered translations as `[1] ...`, `[2] ...`, one line per item (use `/` if you want a line break). Preserve numbers accurately. No explanations or quotes."
         )
     };
     let mut user = String::new();
@@ -1042,11 +1350,11 @@ fn translate_chat_single(
 ) -> Result<String, String> {
     let prompt = if shorten {
         format!(
-            "Translate this movie subtitle into natural, concise {tgt_name} in at most {budget} characters so viewers can read it quickly. Output only the translation:\n{src_text}"
+            "Translate this movie subtitle into natural, concise {tgt_name} in at most {budget} characters so viewers can read it quickly. Preserve numbers accurately. Output only the translation:\n{src_text}"
         )
     } else {
         format!(
-            "Translate this movie subtitle into natural {tgt_name}. Output only the translation:\n{src_text}"
+            "Translate this movie subtitle into natural {tgt_name}. Preserve numbers accurately. Output only the translation:\n{src_text}"
         )
     };
     let raw = client.chat(
@@ -1067,7 +1375,7 @@ fn shorten_single_cue(
 ) -> Result<String, String> {
     let flat = flatten_source(text);
     let prompt = format!(
-        "Shorten this {tgt_name} movie subtitle to AT MOST {budget} characters while keeping the core meaning and natural spoken tone. Output only the shortened subtitle:\n{flat}"
+        "Shorten this {tgt_name} movie subtitle to AT MOST {budget} characters while keeping the core meaning, exact numbers, and natural spoken tone. Output only the shortened subtitle:\n{flat}"
     );
     let raw = client.chat(
         model,
@@ -1089,6 +1397,63 @@ fn source_is_quoted(s: &str) -> bool {
     )
 }
 
+fn shorten_dialogue_cue(
+    client: &mut LlmClient,
+    model: &str,
+    turns: &[String],
+    total_budget: usize,
+    tgt_name: &str,
+) -> Result<String, String> {
+    let total_chars: usize = turns
+        .iter()
+        .map(|t| t.chars().count())
+        .sum::<usize>()
+        .max(1);
+    let usable_budget = total_budget
+        .saturating_sub(turns.len() * 2)
+        .max(turns.len() * 6);
+    let mut out_turns = Vec::with_capacity(turns.len());
+    for t in turns {
+        let share = ((usable_budget as f64) * (t.chars().count() as f64 / total_chars as f64))
+            .round() as usize;
+        let line_budget = share.max(6);
+        let cand = if t.chars().count() > line_budget {
+            let s = shorten_single_cue(client, model, t, line_budget, tgt_name)?;
+            if !s.is_empty() && s.chars().count() < t.chars().count() {
+                s
+            } else {
+                t.clone()
+            }
+        } else {
+            t.clone()
+        };
+        out_turns.push(cand);
+    }
+    Ok(format_dialogue_turns(&out_turns))
+}
+
+fn shorten_cue_preserving_label(
+    client: &mut LlmClient,
+    model: &str,
+    text: &str,
+    budget: usize,
+    tgt_name: &str,
+) -> Result<String, String> {
+    if let Some(turns) = split_dialogue_cue(text) {
+        return shorten_dialogue_cue(client, model, &turns, budget, tgt_name);
+    }
+    let (label, body) = split_speaker_label(text);
+    let prefix_len = label.map_or(0, |t| t.chars().count() + 1);
+    let body_budget = budget.saturating_sub(prefix_len).max(6);
+    let shortened = shorten_single_cue(client, model, body, body_budget, tgt_name)?;
+    if shortened.trim().is_empty() {
+        return Ok(String::new());
+    }
+    Ok(attach_speaker_label(label, &shortened))
+}
+
+pub type TranslateResult = (Vec<(f64, f64, String)>, Vec<crate::TimedStep>);
+
 pub fn translate_and_shorten(
     cues: &[(f64, f64, String)],
     src_code: Option<&str>,
@@ -1096,11 +1461,11 @@ pub fn translate_and_shorten(
     tgt_name: &str,
     max_chars: usize,
     cfg: &LlmConfig,
-) -> Result<(Vec<(f64, f64, String)>, Vec<crate::TimedStep>), String> {
+) -> Result<TranslateResult, String> {
     let mut steps: Vec<crate::TimedStep> = Vec::new();
     let t_trans = Instant::now();
     let base_url = normalize_base_url(&cfg.url);
-    let mut client = LlmClient::new(base_url.clone(), cfg.api_key.clone());
+    let mut client = LlmClient::new(base_url.clone(), cfg.api_key.clone())?;
     let available = client.list_models()?;
     let model = match cfg.model.as_deref() {
         Some(req) => resolve_model_name(req, &available),
@@ -1108,20 +1473,14 @@ pub fn translate_and_shorten(
     };
     let kind = classify_model(&model);
     let is_cjk = is_cjk_code(tgt_code);
-    let hard_cap = (max_chars * 2).max(4);
+    let max_lines = cfg.max_lines.max(1);
 
-    // Group cues that belong to the same sentence so mid-sentence timestamp cuts
-    // are translated together instead of as isolated sentence fragments.
+    // Group cues that belong to the same sentence (while keeping multi-speaker dialogue cues and
+    // differing [S<n>] speaker labels isolated).
     let groups = group_into_sentences(cues, MAX_SENTENCE_GAP_SECS, MAX_GROUP_CUES);
     let group_budgets: Vec<usize> = groups
         .iter()
-        .map(|g| {
-            g.cues
-                .iter()
-                .map(|&(s, e, _)| cue_char_limit(s, e, max_chars, is_cjk))
-                .sum::<usize>()
-                .max(1)
-        })
+        .map(|g| group_char_limit(g, max_chars, is_cjk, cfg.target_cps, max_lines))
         .collect();
     let mut translated_groups: Vec<String> = Vec::with_capacity(groups.len());
 
@@ -1134,41 +1493,74 @@ pub fn translate_and_shorten(
             );
             let mut idx = 0;
             while idx < groups.len() {
-                let end = (idx + BATCH_SIZE).min(groups.len());
-                let batch: Vec<(String, usize)> = (idx..end)
-                    .map(|i| (groups[i].source.clone(), group_budgets[i]))
-                    .collect();
-                let ctx_start = idx.saturating_sub(CONTEXT_CUES);
-                let ctx: Vec<(String, String)> = (ctx_start..idx)
-                    .map(|i| {
-                        (
-                            groups[i].source.clone(),
-                            flatten_source(&translated_groups[i]),
-                        )
-                    })
-                    .collect();
-                let parsed = translate_chat_batch(
-                    &mut client,
-                    &model,
-                    &batch,
-                    &ctx,
-                    tgt_name,
-                    !cfg.no_shorten,
-                )?;
-                for (offset, maybe_text) in parsed.into_iter().enumerate() {
-                    let i = idx + offset;
-                    let text = match maybe_text {
-                        Some(t) => clean_output(&t, source_is_quoted(&groups[i].source)),
-                        None => translate_chat_single(
+                if let Some(ref turns) = groups[idx].dialogue_turns {
+                    let line_budget = (group_budgets[idx] / turns.len().max(1)).max(6);
+                    let mut out_turns = Vec::with_capacity(turns.len());
+                    for turn in turns {
+                        let t = translate_chat_single(
                             &mut client,
                             &model,
-                            &groups[i].source,
-                            group_budgets[i],
+                            turn,
+                            line_budget,
                             tgt_name,
                             !cfg.no_shorten,
-                        )?,
-                    };
-                    translated_groups.push(text);
+                        )?;
+                        out_turns.push(t);
+                    }
+                    translated_groups.push(format_dialogue_turns(&out_turns));
+                    idx += 1;
+                } else {
+                    let mut end = idx;
+                    while end < groups.len()
+                        && (end - idx) < BATCH_SIZE
+                        && groups[end].dialogue_turns.is_none()
+                    {
+                        end += 1;
+                    }
+                    let batch: Vec<(String, usize)> = (idx..end)
+                        .map(|i| {
+                            let prefix_len = groups[i]
+                                .speaker_label
+                                .as_ref()
+                                .map_or(0, |l| l.chars().count() + 1);
+                            let body_budget = group_budgets[i].saturating_sub(prefix_len).max(6);
+                            (groups[i].source.clone(), body_budget)
+                        })
+                        .collect();
+                    let ctx_start = idx.saturating_sub(CONTEXT_CUES);
+                    let ctx: Vec<(String, String)> = (ctx_start..idx)
+                        .map(|i| {
+                            (
+                                groups[i].source.clone(),
+                                flatten_source(&translated_groups[i]),
+                            )
+                        })
+                        .collect();
+                    let parsed = translate_chat_batch(
+                        &mut client,
+                        &model,
+                        &batch,
+                        &ctx,
+                        tgt_name,
+                        !cfg.no_shorten,
+                    )?;
+                    for (offset, maybe_text) in parsed.into_iter().enumerate() {
+                        let i = idx + offset;
+                        let body_budget = batch[offset].1;
+                        let text = match maybe_text {
+                            Some(t) => clean_output(&t, source_is_quoted(&groups[i].source)),
+                            None => translate_chat_single(
+                                &mut client,
+                                &model,
+                                &groups[i].source,
+                                body_budget,
+                                tgt_name,
+                                !cfg.no_shorten,
+                            )?,
+                        };
+                        translated_groups.push(text);
+                    }
+                    idx = end;
                 }
                 eprint!(
                     "\r  Translated {}/{} groups  ({})   ",
@@ -1177,7 +1569,6 @@ pub fn translate_and_shorten(
                     crate::fmt_dur(t_trans.elapsed().as_secs_f64())
                 );
                 let _ = std::io::stderr().flush();
-                idx = end;
             }
             let trans_secs = t_trans.elapsed().as_secs_f64();
             eprintln!(
@@ -1218,19 +1609,45 @@ pub fn translate_and_shorten(
                         )
                     })
                     .collect();
-                let text = match kind {
-                    ModelKind::HyMt => {
-                        translate_hymt_cue(&mut client, &model, &groups[i].source, &ctx, tgt_name)?
+                let text = if let Some(ref turns) = groups[i].dialogue_turns {
+                    let mut out_turns = Vec::with_capacity(turns.len());
+                    for turn in turns {
+                        let t = match kind {
+                            ModelKind::HyMt => {
+                                translate_hymt_cue(&mut client, &model, turn, &ctx, tgt_name)?
+                            }
+                            ModelKind::PlamoTranslate => translate_plamo_cue(
+                                &mut client,
+                                &model,
+                                turn,
+                                &ctx,
+                                src_code,
+                                tgt_code,
+                            )?,
+                            ModelKind::Chat => unreachable!(),
+                        };
+                        out_turns.push(t);
                     }
-                    ModelKind::PlamoTranslate => translate_plamo_cue(
-                        &mut client,
-                        &model,
-                        &groups[i].source,
-                        &ctx,
-                        src_code,
-                        tgt_code,
-                    )?,
-                    ModelKind::Chat => unreachable!(),
+                    format_dialogue_turns(&out_turns)
+                } else {
+                    match kind {
+                        ModelKind::HyMt => translate_hymt_cue(
+                            &mut client,
+                            &model,
+                            &groups[i].source,
+                            &ctx,
+                            tgt_name,
+                        )?,
+                        ModelKind::PlamoTranslate => translate_plamo_cue(
+                            &mut client,
+                            &model,
+                            &groups[i].source,
+                            &ctx,
+                            src_code,
+                            tgt_code,
+                        )?,
+                        ModelKind::Chat => unreachable!(),
+                    }
                 };
                 translated_groups.push(text);
                 eprint!(
@@ -1265,7 +1682,7 @@ pub fn translate_and_shorten(
 
     let budgets: Vec<usize> = timed_cues
         .iter()
-        .map(|(s, e, _)| cue_char_limit(*s, *e, max_chars, is_cjk))
+        .map(|(s, e, _)| cue_char_limit(*s, *e, max_chars, is_cjk, cfg.target_cps, max_lines))
         .collect();
     let mut translated: Vec<String> = timed_cues.iter().map(|(_, _, t)| t.clone()).collect();
 
@@ -1303,13 +1720,23 @@ pub fn translate_and_shorten(
                 let mut shortened_count = 0usize;
                 for (pos, &i) in too_long.iter().enumerate() {
                     let orig_len = visible_chars(&translated[i]);
-                    let mut candidate =
-                        shorten_single_cue(&mut client, &sm, &translated[i], budgets[i], tgt_name)?;
-                    if visible_chars(&candidate) > hard_cap {
-                        let tighter = budgets[i].saturating_sub(4).max(8);
-                        if let Ok(c2) =
-                            shorten_single_cue(&mut client, &sm, &candidate, tighter, tgt_name)
-                        {
+                    let mut candidate = shorten_cue_preserving_label(
+                        &mut client,
+                        &sm,
+                        &translated[i],
+                        budgets[i],
+                        tgt_name,
+                    )?;
+                    if visible_chars(&candidate) > budgets[i] {
+                        let tighter = budgets[i].saturating_sub(3).max(8);
+                        let retry = shorten_cue_preserving_label(
+                            &mut client,
+                            &sm,
+                            &candidate,
+                            tighter,
+                            tgt_name,
+                        );
+                        if let Ok(c2) = retry {
                             if !c2.is_empty() && visible_chars(&c2) < visible_chars(&candidate) {
                                 candidate = c2;
                             }
@@ -1361,7 +1788,7 @@ pub fn translate_and_shorten(
     let wrapped: Vec<(f64, f64, String)> = timed_cues
         .iter()
         .zip(translated)
-        .map(|((s, e, _), text)| (*s, *e, wrap_cue_text(&text, max_chars)))
+        .map(|((s, e, _), text)| (*s, *e, wrap_cue_text(&text, max_chars, max_lines)))
         .collect();
     let wrap_secs = t_wrap.elapsed().as_secs_f64();
     if wrap_secs >= 0.01 {
@@ -1463,10 +1890,18 @@ mod tests {
 
     #[test]
     fn cue_budget_and_japanese_kinsoku_wrapping() {
-        assert_eq!(cue_char_limit(0.0, 2.0, 22, true), 16);
-        assert_eq!(cue_char_limit(0.0, 10.0, 22, true), 44);
-        assert_eq!(cue_char_limit(0.0, 3.0, 42, false), 54);
-        let wrapped = wrap_cue_text("今日はとてもいい天気なので、公園へ散歩に行きましょう。", 18);
+        assert_eq!(cue_char_limit(0.0, 2.0, 18, true, None, 2), 12);
+        assert_eq!(cue_char_limit(0.0, 1.0, 18, true, None, 2), 10);
+        assert_eq!(cue_char_limit(0.0, 10.0, 18, true, None, 2), 36);
+        assert_eq!(cue_char_limit(0.0, 10.0, 18, true, None, 1), 18);
+        assert_eq!(cue_char_limit(0.0, 3.0, 36, false, None, 2), 45);
+        assert_eq!(cue_char_limit(0.0, 1.0, 36, false, None, 2), 18);
+        assert_eq!(cue_char_limit(0.0, 3.0, 36, false, Some(10.0), 2), 30);
+        let wrapped = wrap_cue_text(
+            "今日はとてもいい天気なので、公園へ散歩に行きましょう。",
+            18,
+            2,
+        );
         let lines: Vec<&str> = wrapped.lines().collect();
         assert_eq!(lines.len(), 2);
         assert!(lines.iter().all(|l| l.chars().count() <= 18), "{wrapped}");
@@ -1474,6 +1909,39 @@ mod tests {
             !is_no_line_start(lines[1].chars().next().unwrap()),
             "{wrapped}"
         );
+        let one_line = wrap_cue_text("今日はとてもいい天気なので、\n公園へ散歩に行こう。", 18, 1);
+        assert!(!one_line.contains('\n'), "{one_line}");
+        let one_line_en = wrap_cue_text("Hello world\nfrom subtitles", 12, 1);
+        assert_eq!(one_line_en, "Hello world from subtitles");
+    }
+
+    #[test]
+    fn never_splits_inside_numbers_or_thousands() {
+        let w1 = wrap_cue_text("Pay 1 000 francs now", 11, 2);
+        assert!(!w1.contains("1\n000"), "{w1}");
+        let w2 = wrap_cue_text("Pay 1,000 francs now", 11, 2);
+        assert!(!w2.contains("1,\n000"), "{w2}");
+        let w3 = wrap_cue_text("今日は10000円の買い物をします。", 10, 2);
+        assert!(!w3.contains("10\n000"), "{w3}");
+        assert!(!w3.contains("100\n00"), "{w3}");
+        assert!(!w3.contains("1000\n0"), "{w3}");
+    }
+
+    #[test]
+    fn preserves_dialogue_dashes_in_grouping_and_wrapping() {
+        let cues = vec![
+            (0.0, 1.5, "And then".to_string()),
+            (1.6, 3.0, "- Qui va là ?\n- C'est moi.".to_string()),
+            (3.1, 4.5, "Wait a moment.".to_string()),
+        ];
+        let groups = group_into_sentences(&cues, MAX_SENTENCE_GAP_SECS, MAX_GROUP_CUES);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(
+            groups[1].dialogue_turns.as_deref(),
+            Some(&["Qui va là ?".to_string(), "C'est moi.".to_string()][..])
+        );
+        let wrapped = wrap_cue_text("- どこへ行くの？\n- 市場だよ。", 6, 2);
+        assert_eq!(wrapped, "- どこへ行くの？\n- 市場だよ。");
     }
 
     #[test]
@@ -1496,11 +1964,125 @@ mod tests {
                 end: 9.0,
                 source: "I want to go to the neighborhood supermarket today.".to_string(),
                 cues: vec![(0.0, 4.5, 25), (4.6, 9.0, 26)],
+                dialogue_turns: None,
+                speaker_label: None,
             },
             14,
         );
         assert_eq!(split.len(), 2);
         assert_eq!(split[0].0, 0.0);
         assert_eq!(split[1].1, 9.0);
+    }
+
+    #[test]
+    fn group_budget_uses_span_not_sum_of_floored_cues() {
+        let g = SentenceGroup {
+            start: 0.0,
+            end: 3.0,
+            source: "One two three".to_string(),
+            cues: vec![(0.0, 1.0, 3), (1.0, 2.0, 3), (2.0, 3.0, 5)],
+            dialogue_turns: None,
+            speaker_label: None,
+        };
+        // 3s CJK span at 6.0 CPS -> 18 chars (not 3 * 10 = 30).
+        assert_eq!(group_char_limit(&g, 18, true, None, 2), 18);
+        // 3s non-CJK span at 15.0 CPS -> 45 chars (not 3 * 18 = 54).
+        assert_eq!(group_char_limit(&g, 36, false, None, 2), 45);
+    }
+
+    #[test]
+    fn split_translated_group_respects_tightened_thresholds() {
+        let g = SentenceGroup {
+            start: 0.0,
+            end: 5.0,
+            source: "We are heading out to the market".to_string(),
+            cues: vec![(0.0, 2.5, 16), (2.6, 5.0, 16)],
+            dialogue_turns: None,
+            speaker_label: None,
+        };
+        // Total chars (24) <= max_chars*2 (36) but > max_chars (18) and span 5.0s > 4.0s -> splits.
+        let split =
+            split_translated_group("私たちはこれからすぐ市場へ出かけるところです。", &g, 18);
+        assert_eq!(split.len(), 2);
+        assert_eq!(split[0].0, 0.0);
+        assert_eq!(split[1].1, 5.0);
+
+        // Short span (3.5s) and fits within single max_chars -> stays merged.
+        let short_g = SentenceGroup {
+            start: 0.0,
+            end: 3.5,
+            source: "Let us go now".to_string(),
+            cues: vec![(0.0, 1.7, 6), (1.8, 3.5, 6)],
+            dialogue_turns: None,
+            speaker_label: None,
+        };
+        let kept = split_translated_group("もう行きましょう。", &short_g, 18);
+        assert_eq!(kept.len(), 1);
+    }
+
+    #[test]
+    fn speaker_labels_stay_separate_and_preserved() {
+        assert_eq!(
+            split_speaker_label("[S1] Hello there."),
+            (Some("[S1]"), "Hello there.")
+        );
+        assert_eq!(
+            split_speaker_label("[S12] こんにちは"),
+            (Some("[S12]"), "こんにちは")
+        );
+        assert_eq!(split_speaker_label("[1] Item one"), (None, "[1] Item one"));
+        assert_eq!(
+            split_speaker_label("[S] No digits"),
+            (None, "[S] No digits")
+        );
+        assert_eq!(split_speaker_label("[S1]NoSpace"), (None, "[S1]NoSpace"));
+
+        let cues = vec![
+            (0.0, 1.5, "[S1] I want to".to_string()),
+            (1.6, 3.0, "[S2] Wait a second.".to_string()),
+            (3.1, 4.5, "[S2] Come back".to_string()),
+            (4.6, 6.0, "[S2] right now.".to_string()),
+        ];
+        let groups = group_into_sentences(&cues, MAX_SENTENCE_GAP_SECS, MAX_GROUP_CUES);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].speaker_label.as_deref(), Some("[S1]"));
+        assert_eq!(groups[0].source, "I want to");
+        assert_eq!(groups[1].speaker_label.as_deref(), Some("[S2]"));
+        assert_eq!(groups[1].source, "Wait a second.");
+        assert_eq!(groups[2].speaker_label.as_deref(), Some("[S2]"));
+        assert_eq!(groups[2].source, "Come back right now.");
+
+        let split = split_translated_group(
+            "今すぐここに戻ってきなさいと私は言っています。",
+            &SentenceGroup {
+                start: 0.0,
+                end: 5.0,
+                source: "I am telling you to come back right now.".to_string(),
+                cues: vec![(0.0, 2.5, 20), (2.6, 5.0, 20)],
+                dialogue_turns: None,
+                speaker_label: Some("[S2]".to_string()),
+            },
+            18,
+        );
+        assert_eq!(split.len(), 2);
+        assert!(split[0].2.starts_with("[S2] "), "{}", split[0].2);
+        assert!(split[1].2.starts_with("[S2] "), "{}", split[1].2);
+
+        let wrapped = wrap_cue_text("[S1] This is a fairly long subtitle line", 18, 2);
+        assert!(wrapped.starts_with("[S1] "), "{wrapped}");
+        assert!(!wrapped.starts_with("[S1]\n"), "{wrapped}");
+        assert_eq!(
+            attach_speaker_label(Some("[S1]"), "[S1] Hello"),
+            "[S1] Hello"
+        );
+    }
+
+    #[test]
+    fn is_cjk_code_is_case_insensitive() {
+        assert!(is_cjk_code("ja"));
+        assert!(is_cjk_code("zh-TW"));
+        assert!(is_cjk_code("zh-tw"));
+        assert!(is_cjk_code("ko"));
+        assert!(!is_cjk_code("fr"));
     }
 }

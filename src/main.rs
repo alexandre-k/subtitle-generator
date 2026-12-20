@@ -11,6 +11,7 @@
 mod translate;
 
 use clap::Parser;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -130,9 +131,36 @@ struct Args {
     /// Do not shorten translated subtitles that exceed movie reading speed
     #[arg(long)]
     no_shorten: bool,
-    /// Characters per line, max 2 lines (default: 22 for ja/zh, 42 otherwise)
+    /// Characters per line (with --to: target width, default 18 CJK / 36 other; without --to: source width, default 22 CJK / 36 other)
     #[arg(long)]
     max_chars: Option<usize>,
+    /// Source characters per line (default: --max-chars when --to is omitted, else 22 CJK / 36 other)
+    #[arg(long)]
+    source_max_chars: Option<usize>,
+    /// Maximum duration (seconds) of a single subtitle cue
+    #[arg(long, default_value_t = 4.5)]
+    max_secs: f64,
+    /// Maximum lines per subtitle cue (clamped >= 1; 1 forces single-line cues and flushes speaker turns)
+    #[arg(long, default_value_t = 2)]
+    max_lines: usize,
+    /// Override target translation reading speed in characters per second (default: 6.0 CJK / 15.0 other)
+    #[arg(long)]
+    cps: Option<f64>,
+    /// Pause threshold (seconds) to start a new subtitle cue
+    #[arg(long, default_value_t = 0.45)]
+    cue_gap: f64,
+    /// Pause threshold (seconds) to flush on a sentence end or speaker change
+    #[arg(long, default_value_t = 0.25)]
+    turn_gap: f64,
+    /// Do not combine rapid speaker turns with `- ` dashes; flush each turn into its own cue
+    #[arg(long)]
+    no_speaker_dashes: bool,
+    /// Path to an external RTTM speaker diarization file for multilingual per-speaker separation
+    #[arg(long)]
+    diarize_rttm: Option<PathBuf>,
+    /// Prefix RTTM speaker turns with compact normalized tags (`[S1] `, `[S2] `, ...) instead of `- ` dashes. Note: acoustic voice clusters can drift across long films (whispering, shouting, phone calls); default `- ` dashes + separate cues is recommended for movies while --speaker-labels fits interviews or debugging
+    #[arg(long)]
+    speaker_labels: bool,
     /// Output .srt (default: next to the input)
     #[arg(short, long)]
     out: Option<PathBuf>,
@@ -157,12 +185,65 @@ fn default_model() -> String {
     format!("{home}/.cache/whisper-cpp/ggml-large-v3-turbo-q5_0.bin")
 }
 
+fn resolve_source_max_chars(
+    source_max_chars: Option<usize>,
+    max_chars: Option<usize>,
+    has_target: bool,
+    source_lang: Option<&str>,
+) -> usize {
+    if let Some(n) = source_max_chars {
+        return n.max(1);
+    }
+    if !has_target {
+        if let Some(n) = max_chars {
+            return n.max(1);
+        }
+    }
+    if source_lang.is_some_and(translate::is_cjk_code) {
+        22
+    } else {
+        36
+    }
+}
+
+fn resolve_target_max_chars(max_chars: Option<usize>, target_code: &str) -> usize {
+    if let Some(n) = max_chars {
+        return n.max(1);
+    }
+    if translate::is_cjk_code(target_code) {
+        18
+    } else {
+        36
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Word {
     pub text: String,
     pub start: f64,
     pub end: f64,
     pub space_before: bool,
+    pub speaker: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct CueOptions {
+    pub max_chars: usize,
+    pub max_lines: usize,
+    pub max_secs: f64,
+    pub gap: f64,
+    pub turn_gap: f64,
+    pub speaker_dashes: bool,
+    pub speaker_labels: bool,
+}
+
+struct RescueConfig<'a> {
+    lang: &'a str,
+    translate: bool,
+    n_threads: i32,
+    cue_opts: CueOptions,
+    min_gap: f64,
+    diar_segs: Option<&'a [(f64, f64, String)]>,
 }
 
 /// Decode any media to 16 kHz mono f32 samples with ffmpeg (what Whisper expects).
@@ -201,8 +282,11 @@ fn load_audio(
         ));
     }
     Ok(bytes
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(f32::from_le_bytes)
         .collect())
 }
 
@@ -242,6 +326,7 @@ pub(crate) fn no_space_script(s: &str) -> bool {
 /// Whisper tokens (sub-words with times in 10 ms units) -> words.
 pub fn tokens_to_words(tokens: &[(String, i64, i64)]) -> Vec<Word> {
     let mut words: Vec<Word> = Vec::new();
+    let mut pending_space = false;
     for (text, t0, t1) in tokens {
         if text.starts_with("[_") || text.starts_with("<|") || text.is_empty() {
             continue; // special tokens (timestamps, language tags)
@@ -249,23 +334,361 @@ pub fn tokens_to_words(tokens: &[(String, i64, i64)]) -> Vec<Word> {
         let safe_t0 = (*t0).max(0);
         let safe_t1 = (*t1).max(safe_t0);
         let (start, end) = (safe_t0 as f64 / 100.0, safe_t1 as f64 / 100.0);
-        let leading_space = text.starts_with(' ');
-        let cjk = no_space_script(text);
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            pending_space = true;
+            continue;
+        }
+        let leading_space = pending_space || text.chars().next().is_some_and(char::is_whitespace);
+        pending_space = false;
+        let cjk = no_space_script(trimmed);
         match words.last_mut() {
             Some(w) if !leading_space && !cjk && !no_space_script(&w.text) => {
-                w.text.push_str(text); // continuation of the same word
+                w.text.push_str(trimmed); // continuation of the same word
                 w.end = end.max(w.end);
             }
             _ => words.push(Word {
-                text: text.trim().to_string(),
+                text: trimmed.to_string(),
                 start,
                 end,
                 space_before: leading_space,
+                speaker: None,
             }),
         }
     }
     words.retain(|w| !w.text.is_empty());
     words
+}
+
+fn is_thousands_group_token(text: &str) -> bool {
+    let s = text.trim_start_matches(|c: char| c.is_whitespace());
+    let rest = s.strip_prefix(',').unwrap_or(s);
+    let digit_count = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digit_count != 3 {
+        return false;
+    }
+    let tail = &rest[digit_count..];
+    tail.chars().next().is_none_or(|c| !c.is_alphanumeric())
+}
+
+fn prev_accepts_thousands_merge(text: &str, was_merged: bool) -> bool {
+    let t = text.trim_end();
+    if t.is_empty() || t.ends_with('.') {
+        return false;
+    }
+    if let Some(before_comma) = t.strip_suffix(',') {
+        let digits = before_comma
+            .bytes()
+            .rev()
+            .take_while(|b| b.is_ascii_digit())
+            .count();
+        return (1..=3).contains(&digits) || (was_merged && digits > 0);
+    }
+    let digits = t.bytes().rev().take_while(|b| b.is_ascii_digit()).count();
+    (1..=3).contains(&digits) || (was_merged && digits > 0)
+}
+
+/// Merge split thousands groups emitted as separate Whisper tokens:
+/// e.g. `"1" + "\u{202F}000" -> "1000"`, `"1," + "000" -> "1,000"`,
+/// without merging sentence-ending years like `"1980."` or standalone 4-digit years.
+pub fn merge_split_numbers(words: Vec<Word>) -> Vec<Word> {
+    let mut out: Vec<Word> = Vec::with_capacity(words.len());
+    let mut prev_was_merged = false;
+    for w in words {
+        let can_merge = out.last().is_some_and(|prev| {
+            (w.start - prev.end) <= 0.8
+                && prev_accepts_thousands_merge(&prev.text, prev_was_merged)
+                && is_thousands_group_token(&w.text)
+        });
+        if can_merge {
+            let prev = out.last_mut().unwrap();
+            let clean_curr = w.text.trim_start_matches(|c: char| c.is_whitespace());
+            prev.text.push_str(clean_curr);
+            prev.end = prev.end.max(w.end);
+            prev_was_merged = true;
+        } else {
+            out.push(w);
+            prev_was_merged = false;
+        }
+    }
+    out
+}
+
+/// Detect cues containing standalone `"000"`, `",000"`, or `".000"` tokens so users can
+/// inspect potential split-number artifacts without silently rewriting numbers.
+pub fn find_suspicious_zero_cues(cues: &[(f64, f64, String)]) -> Vec<(usize, f64, String)> {
+    let mut hits = Vec::new();
+    for (idx, (start, _, text)) in cues.iter().enumerate() {
+        let suspicious = text.split_whitespace().any(|tok| {
+            let cleaned = tok
+                .trim_start_matches(|c| {
+                    matches!(
+                        c,
+                        '"' | '\'' | '“' | '‘' | '«' | '‹' | '(' | '[' | '{' | '-' | '—' | '–'
+                    )
+                })
+                .trim_end_matches(|c| {
+                    matches!(
+                        c,
+                        '.' | ','
+                            | '!'
+                            | '?'
+                            | ';'
+                            | ':'
+                            | '…'
+                            | '"'
+                            | '\''
+                            | '”'
+                            | '’'
+                            | '»'
+                            | '›'
+                            | ')'
+                            | ']'
+                            | '}'
+                    )
+                });
+            matches!(cleaned, "000" | ",000" | ".000")
+        });
+        if suspicious {
+            hits.push((idx + 1, *start, text.clone()));
+        }
+    }
+    hits
+}
+
+/// Parse a standard RTTM diarization file into sorted `(start, end, speaker_id)` segments.
+/// Skips comments, blank lines, non-`SPEAKER` entries, malformed rows, and zero/negative durations.
+pub fn parse_rttm(content: &str) -> Vec<(f64, f64, String)> {
+    let mut segs = Vec::new();
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 8 || fields[0] != "SPEAKER" {
+            continue;
+        }
+        let (Ok(start), Ok(dur)) = (fields[3].parse::<f64>(), fields[4].parse::<f64>()) else {
+            continue;
+        };
+        if !start.is_finite() || !dur.is_finite() || start < 0.0 || dur <= 0.0 {
+            continue;
+        }
+        let spk = fields[7];
+        if spk.is_empty() || spk == "<NA>" {
+            continue;
+        }
+        segs.push((start, start + dur, spk.to_string()));
+    }
+    segs.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+    segs
+}
+
+/// Assign each word a speaker from RTTM segments using summed temporal overlap,
+/// `<= 0.5 s` midpoint drift fallback, `last_spk` continuity fallback, and single-word flicker smoothing.
+pub fn assign_speakers(words: &mut [Word], segs: &[(f64, f64, String)]) {
+    if segs.is_empty() || words.is_empty() {
+        return;
+    }
+    let mut last_spk: Option<String> = None;
+    for w in words.iter_mut() {
+        let mut overlaps: BTreeMap<&str, f64> = BTreeMap::new();
+        for (ss, se, spk) in segs {
+            if *se <= w.start {
+                continue;
+            }
+            if *ss >= w.end {
+                break;
+            }
+            let ov = (w.end.min(*se) - w.start.max(*ss)).max(0.0);
+            if ov > 0.0 {
+                *overlaps.entry(spk.as_str()).or_insert(0.0) += ov;
+            }
+        }
+
+        let chosen = if let Some((best_spk, _)) = overlaps
+            .into_iter()
+            .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(a.0)))
+        {
+            Some(best_spk.to_string())
+        } else {
+            let mid = 0.5 * (w.start + w.end);
+            let nearest = segs
+                .iter()
+                .map(|(ss, se, spk)| {
+                    let dist = if mid < *ss {
+                        *ss - mid
+                    } else if mid > *se {
+                        mid - *se
+                    } else {
+                        0.0
+                    };
+                    (dist, spk)
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            match nearest {
+                Some((dist, spk)) if dist <= 0.5 => Some(spk.clone()),
+                _ => last_spk.clone(),
+            }
+        };
+
+        if chosen.is_some() {
+            last_spk = chosen.clone();
+        }
+        w.speaker = chosen;
+    }
+
+    // Smooth isolated single-word flicker surrounded closely by the same speaker.
+    if words.len() >= 3 {
+        let orig: Vec<Option<String>> = words.iter().map(|w| w.speaker.clone()).collect();
+        for i in 1..words.len() - 1 {
+            let dur = words[i].end - words[i].start;
+            let gap_prev = (words[i].start - words[i - 1].end).max(0.0);
+            let gap_next = (words[i + 1].start - words[i].end).max(0.0);
+            if dur < 0.35
+                && gap_prev < 0.3
+                && gap_next < 0.3
+                && orig[i - 1].is_some()
+                && orig[i - 1] == orig[i + 1]
+                && orig[i] != orig[i - 1]
+            {
+                words[i].speaker = orig[i - 1].clone();
+            }
+        }
+    }
+}
+
+fn strip_trailing_closers(s: &str) -> &str {
+    s.trim_end().trim_end_matches(|c| {
+        matches!(
+            c,
+            '"' | '\''
+                | '”'
+                | '’'
+                | '»'
+                | '›'
+                | '」'
+                | '』'
+                | ')'
+                | '）'
+                | ']'
+                | '】'
+                | '}'
+                | '》'
+                | '〉'
+        )
+    })
+}
+
+fn is_abbreviation(token: &str) -> bool {
+    let low = token
+        .trim_start_matches(['"', '\'', '“', '‘', '«', '‹', '(', '[', '{'])
+        .to_ascii_lowercase();
+    if low.len() == 2 && low.as_bytes()[0].is_ascii_alphabetic() && low.as_bytes()[1] == b'.' {
+        return true;
+    }
+    matches!(
+        low.as_str(),
+        "mm."
+            | "mme."
+            | "mmes."
+            | "mlle."
+            | "mlles."
+            | "mr."
+            | "mrs."
+            | "ms."
+            | "dr."
+            | "drs."
+            | "prof."
+            | "st."
+            | "ste."
+            | "sr."
+            | "jr."
+            | "vs."
+            | "etc."
+            | "fig."
+            | "no."
+            | "nos."
+            | "vol."
+            | "pp."
+            | "e.g."
+            | "i.e."
+            | "u.s."
+            | "u.k."
+            | "a.m."
+            | "p.m."
+            | "sgt."
+            | "lt."
+            | "capt."
+            | "col."
+            | "gen."
+            | "rev."
+            | "hon."
+            | "inc."
+            | "ltd."
+            | "co."
+            | "corp."
+            | "dept."
+            | "est."
+            | "jan."
+            | "feb."
+            | "mar."
+            | "apr."
+            | "aug."
+            | "sep."
+            | "sept."
+            | "oct."
+            | "nov."
+            | "dec."
+            | "av."
+            | "bd."
+            | "ch."
+            | "cf."
+            | "ed."
+    )
+}
+
+pub(crate) fn word_ends_question(text: &str) -> bool {
+    let trimmed = strip_trailing_closers(text);
+    trimmed.ends_with(['?', '？', '؟', '՞'])
+}
+
+pub(crate) fn word_ends_sentence(text: &str) -> bool {
+    let trimmed = strip_trailing_closers(text);
+    if trimmed.is_empty() || trimmed.ends_with('…') || trimmed.ends_with("..") {
+        return false;
+    }
+    if word_ends_question(trimmed) {
+        return true;
+    }
+    if trimmed.ends_with([
+        '!', '！', '。', '۔', '।', '॥', '።', '៕', '။', '։', '՜', '།', '༎',
+    ]) {
+        return true;
+    }
+    if trimmed.ends_with('.') {
+        let last_tok = trimmed.split_whitespace().last().unwrap_or(trimmed);
+        return !is_abbreviation(last_tok);
+    }
+    false
+}
+
+fn speaker_tag(raw: &str, speaker_map: &mut HashMap<String, usize>) -> String {
+    let next_id = speaker_map.len() + 1;
+    let id = *speaker_map.entry(raw.to_string()).or_insert(next_id);
+    format!("[S{id}]")
+}
+
+fn is_prefix_only_line(line: &str, speaker_labels: bool) -> bool {
+    if line.is_empty() || line == "- " {
+        return true;
+    }
+    if speaker_labels && line.ends_with("] ") {
+        let (tag, body) = translate::split_speaker_label(line);
+        return tag.is_some() && body.is_empty();
+    }
+    false
 }
 
 /// Prevent overlaps and ensure short cues remain visible when there is room,
@@ -289,45 +712,142 @@ fn enforce_cue_timing(cues: &mut [(f64, f64, String)]) {
     }
 }
 
-/// Group words into subtitles: at most `max_lines` lines of `max_chars`, split at pauses and sentence ends.
-pub fn build_cues(
+/// Group words into subtitles with sentence-end, pause, and speaker-turn separation.
+/// When `speaker_labels` is true, prefixes each speaker's cue with `[S1] `, `[S2] `, ...
+/// using `speaker_map` so Pass 1 and Pass 2 share consistent speaker numbering.
+pub fn build_cues_with_turns(
     words: &[Word],
-    max_chars: usize,
-    max_lines: usize,
-    max_secs: f64,
-    gap: f64,
+    opts: CueOptions,
+    speaker_map: &mut HashMap<String, usize>,
 ) -> Vec<(f64, f64, String)> {
+    let max_lines = opts.max_lines.max(1);
+    let max_chars = opts.max_chars.max(1);
     let mut cues = Vec::new();
-    let (mut lines, mut line, mut first, mut last): (Vec<String>, String, Option<f64>, f64) =
-        (vec![], String::new(), None, 0.0);
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    let mut first: Option<f64> = None;
+    let mut last = 0.0f64;
+    let mut prev_text = String::new();
+    let mut prev_speaker: Option<String> = None;
+    let mut cue_is_dashed = false;
+
     let flush = |cues: &mut Vec<(f64, f64, String)>,
                  lines: &mut Vec<String>,
                  line: &mut String,
                  first: &mut Option<f64>,
-                 last: f64| {
+                 last: f64,
+                 cue_is_dashed: &mut bool| {
         if !line.is_empty() {
             lines.push(std::mem::take(line));
         }
         if let Some(s) = first.take() {
-            cues.push((s, last, lines.join("\n")));
-        }
-        lines.clear();
-    };
-    for w in words {
-        if let Some(s) = first {
-            if w.start - last > gap || w.end - s > max_secs {
-                flush(&mut cues, &mut lines, &mut line, &mut first, last);
+            let text = lines.join("\n");
+            if !text.trim().is_empty() {
+                cues.push((s, last, text));
             }
         }
-        let sep = if line.is_empty() || !w.space_before {
+        lines.clear();
+        *cue_is_dashed = false;
+    };
+
+    let init_label_prefix =
+        |w: &Word, line: &mut String, speaker_map: &mut HashMap<String, usize>| {
+            if opts.speaker_labels {
+                if let Some(ref spk) = w.speaker {
+                    if translate::split_speaker_label(&w.text).0.is_none() {
+                        let tag = speaker_tag(spk, speaker_map);
+                        line.push_str(&tag);
+                        line.push(' ');
+                    }
+                }
+            }
+        };
+
+    for w in words {
+        if let Some(s) = first {
+            let pause = (w.start - last).max(0.0);
+            let prev_ended_sentence = word_ends_sentence(&prev_text);
+            let prev_ended_question = word_ends_question(&prev_text);
+            let speaker_changed =
+                prev_speaker.is_some() && w.speaker.is_some() && prev_speaker != w.speaker;
+
+            if pause > opts.gap
+                || w.end - s > opts.max_secs
+                || (prev_ended_sentence && pause >= opts.turn_gap)
+                || (prev_ended_sentence && lines.len() + 1 >= max_lines)
+                || (speaker_changed
+                    && (pause >= opts.turn_gap
+                        || lines.len() + 1 >= max_lines
+                        || !opts.speaker_dashes
+                        || opts.speaker_labels))
+            {
+                flush(
+                    &mut cues,
+                    &mut lines,
+                    &mut line,
+                    &mut first,
+                    last,
+                    &mut cue_is_dashed,
+                );
+            } else if (speaker_changed || prev_ended_question) && lines.len() + 1 < max_lines {
+                if opts.speaker_dashes && !opts.speaker_labels {
+                    if !cue_is_dashed
+                        && lines.is_empty()
+                        && !line.starts_with("- ")
+                        && line.chars().count() + 2 <= max_chars
+                    {
+                        line.insert_str(0, "- ");
+                        lines.push(std::mem::take(&mut line));
+                        line.push_str("- ");
+                        cue_is_dashed = true;
+                    } else if cue_is_dashed {
+                        lines.push(std::mem::take(&mut line));
+                        line.push_str("- ");
+                    } else {
+                        flush(
+                            &mut cues,
+                            &mut lines,
+                            &mut line,
+                            &mut first,
+                            last,
+                            &mut cue_is_dashed,
+                        );
+                    }
+                } else {
+                    flush(
+                        &mut cues,
+                        &mut lines,
+                        &mut line,
+                        &mut first,
+                        last,
+                        &mut cue_is_dashed,
+                    );
+                }
+            }
+        }
+
+        if first.is_none() {
+            init_label_prefix(w, &mut line, speaker_map);
+        }
+
+        let prefix_only = is_prefix_only_line(&line, opts.speaker_labels);
+        let sep = if prefix_only || !w.space_before {
             ""
         } else {
             " "
         };
         let cand_len = line.chars().count() + sep.len() + w.text.chars().count();
-        if cand_len > max_chars && !line.is_empty() {
+        if cand_len > max_chars && !prefix_only {
             if lines.len() + 1 >= max_lines {
-                flush(&mut cues, &mut lines, &mut line, &mut first, last);
+                flush(
+                    &mut cues,
+                    &mut lines,
+                    &mut line,
+                    &mut first,
+                    last,
+                    &mut cue_is_dashed,
+                );
+                init_label_prefix(w, &mut line, speaker_map);
             } else {
                 lines.push(std::mem::take(&mut line));
             }
@@ -336,18 +856,50 @@ pub fn build_cues(
             line.push_str(sep);
             line.push_str(&w.text);
         }
+
         if first.is_none() {
             first = Some(w.start);
         }
         last = w.end;
-        let ends_sentence = w.text.ends_with(['.', '?', '!', '。', '？', '！']);
-        if ends_sentence && lines.len() + 1 >= max_lines {
-            flush(&mut cues, &mut lines, &mut line, &mut first, last);
-        }
+        prev_text.clear();
+        prev_text.push_str(&w.text);
+        prev_speaker.clone_from(&w.speaker);
     }
-    flush(&mut cues, &mut lines, &mut line, &mut first, last);
+
+    flush(
+        &mut cues,
+        &mut lines,
+        &mut line,
+        &mut first,
+        last,
+        &mut cue_is_dashed,
+    );
     enforce_cue_timing(&mut cues);
     cues
+}
+
+/// Group words into subtitles: at most `max_lines` lines of `max_chars`, split at pauses and sentence ends.
+pub fn build_cues(
+    words: &[Word],
+    max_chars: usize,
+    max_lines: usize,
+    max_secs: f64,
+    gap: f64,
+) -> Vec<(f64, f64, String)> {
+    let mut speaker_map = HashMap::new();
+    build_cues_with_turns(
+        words,
+        CueOptions {
+            max_chars,
+            max_lines,
+            max_secs,
+            gap,
+            turn_gap: 0.25,
+            speaker_dashes: true,
+            speaker_labels: false,
+        },
+        &mut speaker_map,
+    )
 }
 
 /// Find leading, interior, and trailing uncovered intervals of length >= `min_gap`.
@@ -455,7 +1007,7 @@ fn is_likely_hallucination(text: &str) -> bool {
     let chars: Vec<char> = trimmed.chars().collect();
     if chars.len() >= 12 {
         for pat_len in 1..=6 {
-            if chars.len() >= pat_len * 5 && chars.len() % pat_len == 0 {
+            if chars.len() >= pat_len * 5 && chars.len().is_multiple_of(pat_len) {
                 let pat = &chars[..pat_len];
                 if chars.chunks(pat_len).all(|c| c == pat) {
                     return true;
@@ -534,14 +1086,11 @@ fn rescue_missing_gaps(
     state: &mut whisper_rs::WhisperState,
     audio: &[f32],
     cues: &[(f64, f64, String)],
-    lang: &str,
-    translate: bool,
-    n_threads: i32,
-    whisper_max_chars: usize,
-    min_gap: f64,
+    cfg: &RescueConfig<'_>,
+    speaker_map: &mut HashMap<String, usize>,
 ) -> (Vec<(f64, f64, String)>, usize, usize) {
     let dur = audio.len() as f64 / SAMPLE_RATE as f64;
-    let gaps = find_gaps(cues, dur, min_gap);
+    let gaps = find_gaps(cues, dur, cfg.min_gap);
     if gaps.is_empty() {
         return (Vec::new(), 0, 0);
     }
@@ -572,7 +1121,9 @@ fn rescue_missing_gaps(
             let dbg_path = format!("debug_gap_{:.0}s.wav", audio_s);
             let _ = write_wav_mono(Path::new(&dbg_path), &chunk, SAMPLE_RATE as u32);
             let p = make_whisper_params(
-                lang, translate, n_threads,
+                cfg.lang,
+                cfg.translate,
+                cfg.n_threads,
                 5,    // beam search for stronger recall on hard/noisy dialogue
                 0.95, // aggressively avoid dropping music/SFX-backed speech
                 -2.0, // accept lower-confidence utterances
@@ -587,7 +1138,7 @@ fn rescue_missing_gaps(
             } else {
                 win_e
             };
-            for mut w in tokens_to_words(&tokens) {
+            for mut w in merge_split_numbers(tokens_to_words(&tokens)) {
                 w.start += audio_s;
                 w.end += audio_s;
                 let mid = 0.5 * (w.start + w.end);
@@ -604,7 +1155,11 @@ fn rescue_missing_gaps(
             continue;
         }
         gap_words.sort_by(|a, b| a.start.total_cmp(&b.start));
-        for (s, e, text) in build_cues(&gap_words, whisper_max_chars, 2, 6.0, 0.8) {
+        gap_words = merge_split_numbers(gap_words);
+        if let Some(segs) = cfg.diar_segs {
+            assign_speakers(&mut gap_words, segs);
+        }
+        for (s, e, text) in build_cues_with_turns(&gap_words, cfg.cue_opts, speaker_map) {
             let cs = s.max(gap_start);
             let ce = e.min(gap_end);
             if ce > cs + 0.05 && !is_likely_hallucination(&text) {
@@ -702,23 +1257,48 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("srt"));
     let target = a.to.as_deref().map(translate::parse_lang);
-    let max_chars = a.max_chars.unwrap_or_else(|| {
-        if target
-            .as_ref()
-            .is_some_and(|(code, _)| translate::is_cjk_code(code))
-        {
-            22
-        } else {
-            42
-        }
-    });
-    let whisper_max_chars = a.max_chars.unwrap_or(42);
+    let max_lines = a.max_lines.max(1);
+    let max_secs = if a.max_secs.is_finite() && a.max_secs > 0.0 {
+        a.max_secs
+    } else {
+        4.5
+    };
+    let cue_gap = a.cue_gap.max(0.0);
+    let turn_gap = a.turn_gap.max(0.0);
+    let target_max_chars = target
+        .as_ref()
+        .map(|(code, _)| resolve_target_max_chars(a.max_chars, code));
 
     if is_srt_input && target.is_none() {
         return Err(
             "input is already an .srt file; pass --to <lang> (e.g. --to ja) to translate it".into(),
         );
     }
+
+    // Validate external RTTM diarization file early before spending time decoding audio or loading Whisper.
+    let diar_segs: Option<Vec<(f64, f64, String)>> = if let Some(ref rttm_path) = a.diarize_rttm {
+        let content = std::fs::read_to_string(rttm_path).map_err(|e| {
+            format!(
+                "could not read diarization RTTM {}: {e}",
+                rttm_path.display()
+            )
+        })?;
+        let segs = parse_rttm(&content);
+        if segs.is_empty() {
+            return Err(format!(
+                "diarization RTTM {} contained no valid SPEAKER segments",
+                rttm_path.display()
+            ));
+        }
+        eprintln!(
+            "Loaded {} speaker segments from {}",
+            segs.len(),
+            rttm_path.display()
+        );
+        Some(segs)
+    } else {
+        None
+    };
 
     let mut steps: Vec<TimedStep> = Vec::new();
     if let Some(secs) = launch_overhead.filter(|&s| s >= 0.05) {
@@ -755,12 +1335,14 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
                 a.model
             ));
         }
-        let gpu = cfg!(any(feature = "cuda", feature = "vulkan")) && !a.cpu;
+        let gpu = cfg!(any(feature = "cuda", feature = "vulkan", feature = "metal")) && !a.cpu;
         let device_label = if gpu {
             if cfg!(feature = "cuda") {
                 "GPU (CUDA)"
-            } else {
+            } else if cfg!(feature = "vulkan") {
                 "GPU (Vulkan)"
+            } else {
+                "GPU (Metal)"
             }
         } else {
             "CPU"
@@ -841,8 +1423,34 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
                 whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_string);
 
             let t_cues = Instant::now();
-            let words = tokens_to_words(&tokens);
-            let mut cues = build_cues(&words, whisper_max_chars, 2, 6.0, 0.8);
+            let eff_src_lang = if a.translate {
+                Some("en")
+            } else if a.lang != "auto" {
+                Some(a.lang.as_str())
+            } else {
+                lang.as_deref()
+            };
+            let whisper_max_chars = resolve_source_max_chars(
+                a.source_max_chars,
+                a.max_chars,
+                target.is_some(),
+                eff_src_lang,
+            );
+            let cue_opts = CueOptions {
+                max_chars: whisper_max_chars,
+                max_lines,
+                max_secs,
+                gap: cue_gap,
+                turn_gap,
+                speaker_dashes: !a.no_speaker_dashes,
+                speaker_labels: a.speaker_labels && diar_segs.is_some(),
+            };
+            let mut speaker_map: HashMap<String, usize> = HashMap::new();
+            let mut words = merge_split_numbers(tokens_to_words(&tokens));
+            if let Some(segs) = diar_segs.as_deref() {
+                assign_speakers(&mut words, segs);
+            }
+            let mut cues = build_cues_with_turns(&words, cue_opts, &mut speaker_map);
             let cues_secs = t_cues.elapsed().as_secs_f64();
 
             // Pass 2: rescue uncovered gaps with relaxed thresholds + beam search + soft gain lift.
@@ -852,17 +1460,17 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
                 } else {
                     lang.as_deref().unwrap_or("auto")
                 };
-                let t_rescue = Instant::now();
-                let (rescued, checked, total_gaps) = rescue_missing_gaps(
-                    &mut state,
-                    &audio,
-                    &cues,
-                    rescue_lang,
-                    a.translate,
+                let rescue_cfg = RescueConfig {
+                    lang: rescue_lang,
+                    translate: a.translate,
                     n_threads,
-                    whisper_max_chars,
-                    a.min_gap,
-                );
+                    cue_opts,
+                    min_gap: a.min_gap,
+                    diar_segs: diar_segs.as_deref(),
+                };
+                let t_rescue = Instant::now();
+                let (rescued, checked, total_gaps) =
+                    rescue_missing_gaps(&mut state, &audio, &cues, &rescue_cfg, &mut speaker_map);
                 let rescue_secs = t_rescue.elapsed().as_secs_f64();
                 let rescued_count = rescued.len();
                 if rescued_count > 0 {
@@ -881,6 +1489,25 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             } else {
                 None
             };
+
+            let zero_hits = find_suspicious_zero_cues(&cues);
+            if !zero_hits.is_empty() {
+                let shown: Vec<String> = zero_hits
+                    .iter()
+                    .take(10)
+                    .map(|(_, start, _)| ts(*start))
+                    .collect();
+                let extra = if zero_hits.len() > 10 {
+                    format!(" ... and {} more", zero_hits.len() - 10)
+                } else {
+                    String::new()
+                };
+                eprintln!(
+                    "subs-rs: warning: {} cue(s) contain standalone \"000\" / \",000\" / \".000\" (possible split number): {}{extra}",
+                    zero_hits.len(),
+                    shown.join(", ")
+                );
+            }
 
             (
                 cues,
@@ -952,7 +1579,11 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             shorten_model: a.shorten_model.clone(),
             api_key: translate::resolve_api_key(a.llm_key.as_deref()),
             no_shorten: a.no_shorten,
+            target_cps: a.cps,
+            max_lines,
         };
+        let max_chars =
+            target_max_chars.unwrap_or_else(|| resolve_target_max_chars(a.max_chars, tgt_code));
         let (translated, translate_steps) = translate::translate_and_shorten(
             &cues,
             detected_lang.as_deref(),
@@ -1124,5 +1755,269 @@ mod tests {
         assert!(is_likely_hallucination("no no no no no no no"));
         assert!(!is_likely_hallucination("Thank you very much."));
         assert!(!is_likely_hallucination("はい、分かりました。"));
+    }
+
+    fn mk_word(
+        text: &str,
+        start: f64,
+        end: f64,
+        space_before: bool,
+        speaker: Option<&str>,
+    ) -> Word {
+        Word {
+            text: text.to_string(),
+            start,
+            end,
+            space_before,
+            speaker: speaker.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn decoupled_source_and_target_line_widths() {
+        // Without --to: source uses --source-max-chars, else --max-chars, else 22 CJK / 36 other.
+        assert_eq!(resolve_source_max_chars(None, None, false, Some("en")), 36);
+        assert_eq!(resolve_source_max_chars(None, None, false, Some("ja")), 22);
+        assert_eq!(resolve_source_max_chars(None, None, false, Some("zh")), 22);
+        assert_eq!(
+            resolve_source_max_chars(None, Some(30), false, Some("en")),
+            30
+        );
+        assert_eq!(
+            resolve_source_max_chars(Some(28), Some(30), false, Some("en")),
+            28
+        );
+        // With --to: --max-chars applies only to target; source uses --source-max-chars or default.
+        assert_eq!(
+            resolve_source_max_chars(None, Some(18), true, Some("fr")),
+            36
+        );
+        assert_eq!(
+            resolve_source_max_chars(None, Some(18), true, Some("ja")),
+            22
+        );
+        assert_eq!(
+            resolve_source_max_chars(Some(32), Some(18), true, Some("fr")),
+            32
+        );
+        assert_eq!(resolve_target_max_chars(None, "ja"), 18);
+        assert_eq!(resolve_target_max_chars(None, "zh-TW"), 18);
+        assert_eq!(resolve_target_max_chars(None, "en"), 36);
+        assert_eq!(resolve_target_max_chars(Some(20), "ja"), 20);
+    }
+
+    #[test]
+    fn merge_split_numbers_and_suspicious_zero_detection() {
+        let toks = vec![
+            (" 1".to_string(), 0, 20),
+            ("\u{202F}000".to_string(), 20, 40),
+            (" francs".to_string(), 40, 70),
+        ];
+        let words = merge_split_numbers(tokens_to_words(&toks));
+        assert_eq!(words[0].text, "1000");
+        assert_eq!(words[1].text, "francs");
+
+        let comma_words = merge_split_numbers(vec![
+            mk_word("1,", 0.0, 0.2, true, None),
+            mk_word("000", 0.2, 0.4, true, None),
+            mk_word("000", 0.4, 0.6, true, None),
+        ]);
+        assert_eq!(comma_words.len(), 1);
+        assert_eq!(comma_words[0].text, "1,000000");
+
+        let year_words = merge_split_numbers(vec![
+            mk_word("1980.", 0.0, 0.4, true, None),
+            mk_word("000", 0.5, 0.8, true, None),
+        ]);
+        assert_eq!(year_words.len(), 2);
+        assert_eq!(year_words[0].text, "1980.");
+
+        let standalone_year = merge_split_numbers(vec![
+            mk_word("1980", 0.0, 0.4, true, None),
+            mk_word("500", 0.5, 0.8, true, None),
+        ]);
+        assert_eq!(standalone_year.len(), 2);
+
+        let cues = vec![
+            (0.0, 1.0, "Pay 1,000 francs.".to_string()),
+            (1.5, 2.5, "Pay 1 000 francs.".to_string()),
+            (3.0, 4.0, "Pay 1 ,000 francs.".to_string()),
+            (4.5, 5.5, "Pay 1 .000 francs.".to_string()),
+            (6.0, 7.0, "Pay 1000 francs.".to_string()),
+            (7.5, 8.5, "Rate is 0.000 today.".to_string()),
+        ];
+        let hits = find_suspicious_zero_cues(&cues);
+        let idxs: Vec<usize> = hits.into_iter().map(|(i, _, _)| i).collect();
+        assert_eq!(idxs, vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn sentence_end_ignores_ellipses_and_abbreviations() {
+        assert!(!word_ends_sentence("..."));
+        assert!(!word_ends_sentence("Wait…"));
+        assert!(!word_ends_sentence("M."));
+        assert!(!word_ends_sentence("Mme."));
+        assert!(!word_ends_sentence("Dr."));
+        assert!(!word_ends_sentence("Mr."));
+        assert!(word_ends_sentence("1980."));
+        assert!(word_ends_sentence("Hello."));
+        assert!(word_ends_sentence("Really?"));
+        assert!(word_ends_sentence("そうです。"));
+        assert!(word_ends_question("Vraiment ?"));
+        assert!(word_ends_question("本当？"));
+    }
+
+    #[test]
+    fn parse_rttm_valid_unsorted_and_skips_invalid() {
+        let content = r#"
+# comment line
+; another comment
+
+SPEAKER movie 1 5.000 2.500 <NA> <NA> spk_b <NA> <NA>
+SPEAKER movie 1 1.000 1.500 <NA> <NA> spk_a <NA> <NA>
+LEXEME movie 1 2.000 0.500 <NA> <NA> word <NA> <NA>
+SPEAKER movie 1 3.000 0.000 <NA> <NA> spk_zero <NA> <NA>
+SPEAKER movie 1 3.000 -1.000 <NA> <NA> spk_neg <NA> <NA>
+SPEAKER movie 1 4.000 1.000 <NA> <NA> <NA> <NA> <NA>
+SPEAKER movie 1 bad 1.000 <NA> <NA> spk_bad <NA> <NA>
+SPEAKER too short
+"#;
+        let segs = parse_rttm(content);
+        assert_eq!(segs.len(), 2);
+        assert_eq!(segs[0].2, "spk_a");
+        assert!((segs[0].0 - 1.0).abs() < 1e-6);
+        assert!((segs[0].1 - 2.5).abs() < 1e-6);
+        assert_eq!(segs[1].2, "spk_b");
+        assert!((segs[1].0 - 5.0).abs() < 1e-6);
+        assert!((segs[1].1 - 7.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn assign_speakers_overlap_fallback_and_flicker_smoothing() {
+        // Fragmented same-speaker overlap summing: A has 0.12 + 0.13 = 0.25 > B's 0.20.
+        let segs = vec![
+            (0.0, 0.12, "A".to_string()),
+            (0.12, 0.32, "B".to_string()),
+            (0.32, 0.45, "A".to_string()),
+            // Drift gap: word at [1.0, 1.3] midpoint 1.15 is 0.25s from segment [1.4, 2.0] (<= 0.5s).
+            (1.4, 2.0, "C".to_string()),
+        ];
+        let mut words = vec![
+            mk_word("hello", 0.0, 0.45, false, None),
+            mk_word("drift", 1.0, 1.3, true, None),
+            // Far past 0.5s from any segment -> inherits last_spk ("C").
+            mk_word("far", 5.0, 5.2, true, None),
+        ];
+        assign_speakers(&mut words, &segs);
+        assert_eq!(words[0].speaker.as_deref(), Some("A"));
+        assert_eq!(words[1].speaker.as_deref(), Some("C"));
+        assert_eq!(words[2].speaker.as_deref(), Some("C"));
+
+        // Single-word flicker smoothing: short word (< 0.35s) with close neighbors (< 0.3s) of same speaker.
+        let flicker_segs = vec![
+            (0.0, 1.0, "S1".to_string()),
+            (1.05, 1.25, "S2".to_string()),
+            (1.3, 2.5, "S1".to_string()),
+        ];
+        let mut fwords = vec![
+            mk_word("I", 0.2, 0.9, false, None),
+            mk_word("uh", 1.05, 1.25, true, None),
+            mk_word("agree", 1.3, 2.0, true, None),
+        ];
+        assign_speakers(&mut fwords, &flicker_segs);
+        assert_eq!(fwords[0].speaker.as_deref(), Some("S1"));
+        assert_eq!(fwords[1].speaker.as_deref(), Some("S1"));
+        assert_eq!(fwords[2].speaker.as_deref(), Some("S1"));
+    }
+
+    #[test]
+    fn build_cues_with_turns_dashes_flush_and_labels() {
+        let base_opts = CueOptions {
+            max_chars: 36,
+            max_lines: 2,
+            max_secs: 4.5,
+            gap: 0.45,
+            turn_gap: 0.25,
+            speaker_dashes: true,
+            speaker_labels: false,
+        };
+
+        // Rapid speaker change (pause < turn_gap) -> two dashed lines in one cue.
+        let rapid = vec![
+            mk_word("Qui", 0.0, 0.3, false, Some("spk_x")),
+            mk_word("est", 0.3, 0.5, true, Some("spk_x")),
+            mk_word("là?", 0.5, 0.8, true, Some("spk_x")),
+            mk_word("Moi.", 0.9, 1.3, true, Some("spk_y")),
+        ];
+        let mut map = HashMap::new();
+        let cues = build_cues_with_turns(&rapid, base_opts, &mut map);
+        assert_eq!(cues.len(), 1);
+        assert_eq!(cues[0].2, "- Qui est là?\n- Moi.");
+
+        // Pause >= turn_gap -> flushes to separate cues.
+        let spaced = vec![
+            mk_word("Bonjour.", 0.0, 0.6, false, Some("spk_x")),
+            mk_word("Salut.", 0.9, 1.4, true, Some("spk_y")),
+        ];
+        let cues_spaced = build_cues_with_turns(&spaced, base_opts, &mut map);
+        assert_eq!(cues_spaced.len(), 2);
+        assert_eq!(cues_spaced[0].2, "Bonjour.");
+        assert_eq!(cues_spaced[1].2, "Salut.");
+
+        // max_lines = 1 flushes even on rapid speaker change.
+        let one_line_opts = CueOptions {
+            max_lines: 1,
+            ..base_opts
+        };
+        let cues_one = build_cues_with_turns(&rapid, one_line_opts, &mut map);
+        assert_eq!(cues_one.len(), 2);
+        assert_eq!(cues_one[0].2, "Qui est là?");
+        assert_eq!(cues_one[1].2, "Moi.");
+
+        // --no-speaker-dashes flushes even on rapid speaker change.
+        let no_dash_opts = CueOptions {
+            speaker_dashes: false,
+            ..base_opts
+        };
+        let cues_no_dash = build_cues_with_turns(&rapid, no_dash_opts, &mut map);
+        assert_eq!(cues_no_dash.len(), 2);
+
+        // --speaker-labels numbers consistently across Pass 1 and Pass 2 using one shared map.
+        let label_opts = CueOptions {
+            speaker_labels: true,
+            ..base_opts
+        };
+        let mut shared_map = HashMap::new();
+        let pass1_cues = build_cues_with_turns(&rapid, label_opts, &mut shared_map);
+        assert_eq!(pass1_cues.len(), 2);
+        assert_eq!(pass1_cues[0].2, "[S1] Qui est là?");
+        assert_eq!(pass1_cues[1].2, "[S2] Moi.");
+
+        let pass2_words = vec![
+            mk_word("Encore?", 10.0, 10.5, false, Some("spk_y")),
+            mk_word("Oui.", 10.6, 11.0, true, Some("spk_z")),
+        ];
+        let pass2_cues = build_cues_with_turns(&pass2_words, label_opts, &mut shared_map);
+        assert_eq!(pass2_cues.len(), 2);
+        assert_eq!(pass2_cues[0].2, "[S2] Encore?");
+        assert_eq!(pass2_cues[1].2, "[S3] Oui.");
+
+        // Prefix length accounted against max_chars.
+        let tight_opts = CueOptions {
+            max_chars: 12,
+            max_lines: 1,
+            speaker_labels: true,
+            ..base_opts
+        };
+        let tight_words = vec![
+            mk_word("Hello", 0.0, 0.3, false, Some("spk_x")),
+            mk_word("world", 0.3, 0.6, true, Some("spk_x")),
+        ];
+        let mut tight_map = HashMap::new();
+        let tight_cues = build_cues_with_turns(&tight_words, tight_opts, &mut tight_map);
+        // "[S1] Hello" = 10 chars <= 12; "[S1] Hello world" = 16 > 12 -> splits.
+        assert_eq!(tight_cues.len(), 2);
+        assert_eq!(tight_cues[0].2, "[S1] Hello");
+        assert_eq!(tight_cues[1].2, "[S1] world");
     }
 }
