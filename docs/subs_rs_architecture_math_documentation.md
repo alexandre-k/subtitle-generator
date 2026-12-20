@@ -60,15 +60,15 @@ Before diving into individual stages, here is what the recurring Rust math helpe
 
 `main.rs::load_audio` spawns `ffmpeg` to decode any media stream to raw uncompressed [PCM](#term-pcm):
 
-* **Sample rate (`-ar 16000`)**: $16{,}000\text{ Hz}$ (16,000 samples per second)
-* **Channels (`-ac 1`)**: $1$ (mono, video dropped via `-vn`)
+* **Sample rate (`-ar 16000`)**: `16,000 Hz` (16,000 samples per second)
+* **Channels (`-ac 1`)**: `1` (mono, video dropped via `-vn`)
 * **Format (`-f f32le`)**: 32-bit little-endian IEEE 754 float (4 bytes per sample, normalized to `[-1.0, 1.0]`)
 
-`bytes.chunks_exact(4)` reads 4 bytes per sample because $32 \div 8 = 4$. Audio duration in seconds is computed directly from the sample count (`main.rs::run`):
+`bytes.chunks_exact(4)` reads 4 bytes per sample because `32 / 8 = 4`. Audio duration in seconds is computed directly from the sample count (`main.rs::run`):
 
-$$
+```math
 \text{dur} = \frac{N_{\text{samples}}}{16000}
-$$
+```
 
 ```rust
 let dur = audio.len() as f64 / 16000.0;
@@ -78,23 +78,23 @@ let dur = audio.len() as f64 / 16000.0;
 
 After transcription finishes, throughput is computed as (`main.rs::run`):
 
-$$
+```math
 \text{RTF} = \frac{\text{dur}}{\max(t_{\text{transcribe}},\, 0.001)}
-$$
+```
 
 ```rust
 let rtf = dur / transcribe_secs.max(0.001);
 ```
 
-> **Naming note:** In textbook [ASR](#term-asr), **Real-Time Factor** is $\frac{\text{processing time}}{\text{audio duration}}$ (where `< 1.0` is faster than real time). The variable `rtf` in `main.rs` stores the **inverse**—a **speed multiplier** printed as `x real time`. For example, transcribing 10 minutes of audio in 30 seconds yields `20.0x real time` (textbook $\text{RTF} = 0.05$). See [RTF in the glossary](#term-rtf).
+> **Naming note:** In textbook [ASR](#term-asr), **Real-Time Factor** is `processing_time / audio_duration` (where `< 1.0` is faster than real time). The variable `rtf` in `main.rs` stores the **inverse**—a **speed multiplier** printed as `x real time`. For example, transcribing 10 minutes of audio in 30 seconds yields `20.0x real time` (textbook `RTF = 0.05`). See [RTF in the glossary](#term-rtf).
 
 ### 3.3 Thread Selection & Whisper Decoding
 
 `main.rs::resolve_threads(explicit, gpu, avail)` chooses OS [CPU threads](#term-cpu-threads):
 
-* If `--threads n` is given: $\max(n, 1)$ (prevents `0` threads).
-* Else if running on GPU: $\text{clamp}(\text{avail}, 1, 4)$ (limits CPU heat/contention during GPU inference).
-* Else (CPU mode): $\max(\text{avail}, 1)$ (uses all logical cores).
+* If `--threads n` is given: `max(n, 1)` (prevents `0` threads).
+* Else if running on GPU: `clamp(avail, 1, 4)` (limits CPU heat/contention during GPU inference).
+* Else (CPU mode): `max(avail, 1)` (uses all logical cores).
 
 [Whisper](#term-whisper) (`whisper.cpp` via `whisper-rs`, using a [GGML](#term-ggml) quantized `.bin` model) runs with:
 * [Greedy sampling](#term-greedy) (`SamplingStrategy::Greedy { best_of: 1 }`) for fast, deterministic decoding.
@@ -102,11 +102,11 @@ let rtf = dur / transcribe_secs.max(0.001);
 
 ### 3.4 Sub-Word Token to Word Assembly
 
-`main.rs::tokens_to_words` converts Whisper [sub-word tokens](#term-tokens) with integer timestamps $(t_0, t_1)$ in **10 ms units (centiseconds)**:
+`main.rs::tokens_to_words` converts Whisper [sub-word tokens](#term-tokens) with integer timestamps `(t0, t1)` in **10 ms units (centiseconds)**:
 
-$$
+```math
 \text{start} = \frac{t_0}{100.0}, \qquad \text{end} = \frac{t_1}{100.0}
-$$
+```
 
 ```rust
 let (start, end) = (*t0 as f64 / 100.0, *t1 as f64 / 100.0);
@@ -131,24 +131,27 @@ let (start, end) = (*t0 as f64 / 100.0, *t1 as f64 / 100.0);
 
 Iterates through `words`, flushing the current cue whenever any condition holds:
 
-* **Silence gap exceeds threshold:** $w_{\text{start}} - t_{\text{last}} > 0.8\text{ s}$
-* **Cue duration exceeds threshold:** $w_{\text{end}} - t_{\text{first}} > 6.0\text{ s}$
-* **Line overflow on final line:** adding $w$ exceeds `max_chars` **and** `lines.len() + 1 >= max_lines` ($2$); otherwise it wraps to line 2.
-* **Sentence end on final line:** after adding $w$, if $w$ ends with `.`, `?`, `!`, `。`, `？`, or `！` and `lines.len() + 1 >= max_lines`.
+* **Silence gap exceeds threshold:** `w.start - last > 0.8 s`
+* **Cue duration exceeds threshold:** `w.end - first > 6.0 s`
+* **Line overflow on final line:** adding `w` exceeds `max_chars` **and** `lines.len() + 1 >= max_lines` (`2`); otherwise it wraps to line 2.
+* **Sentence end on final line:** after adding `w`, if `w` ends with `.`, `?`, `!`, `。`, `？`, or `！` and `lines.len() + 1 >= max_lines`.
 
 ### Pass 2: Minimum Duration & Overlap Prevention
 
-For each cue $i \in [0, n-1]$ with interval $[s_i, e_i]$, define the start of the next cue as:
+For each cue `i` in `[0, n-1]` with interval `[s_i, e_i]`, define the start of the next cue as:
 
-$$
-\text{next}_i = \begin{cases} s_{i+1} & \text{if } i + 1 < n \\ e_i + 2.0 & \text{if } i = n - 1 \end{cases}
-$$
+```math
+\text{next}_i = \begin{cases}
+s_{i+1} & \text{if } i + 1 < n \\
+e_i + 2.0 & \text{if } i = n - 1
+\end{cases}
+```
 
-If $\text{next}_i > s_i$, the end time is clamped to guarantee at least $0.7\text{ s}$ visibility while keeping at least a $50\text{ ms}$ ($0.05\text{ s}$) gap before the next cue (`main.rs::build_cues`):
+If `next_i > s_i`, the end time is clamped to guarantee at least `0.7 s` visibility while keeping at least a `50 ms` (`0.05 s`) gap before the next cue (`main.rs::build_cues`):
 
-$$
+```math
 e'_i = \min\!\Big(\max(e_i,\, s_i + 0.7),\; \text{next}_i - 0.05\Big)
-$$
+```
 
 ```rust
 cues[i].1 = if next > s {
@@ -165,13 +168,13 @@ Because `.min()` runs **last**, preventing overlap always overrides the `0.7 s` 
 
 ### SRT Timestamp Conversion & Launch Overhead
 
-* **Seconds → SRT (`main.rs::ts`):** Given $t \ge 0$, total milliseconds are $\text{ms} = \text{round}(t \cdot 1000)$ (rounding avoids float truncation like `1.999999 -> 1999`):
-  * Hours: $\lfloor \text{ms} / 3{,}600{,}000 \rfloor$ ($60 \times 60 \times 1000$)
-  * Minutes: $\lfloor \text{ms} / 60{,}000 \rfloor \bmod 60$
-  * Seconds: $\lfloor \text{ms} / 1{,}000 \rfloor \bmod 60$
-  * Milliseconds: $\text{ms} \bmod 1{,}000$
+* **Seconds → SRT (`main.rs::ts`):** Given `t >= 0`, total milliseconds are `ms = round(t * 1000)` (rounding avoids float truncation like `1.999999 -> 1999`):
+  * Hours: `ms / 3_600_000` (`60 * 60 * 1000`)
+  * Minutes: `(ms / 60_000) % 60`
+  * Seconds: `(ms / 1_000) % 60`
+  * Milliseconds: `ms % 1_000`
 * **SRT → seconds (`translate.rs::parse_srt_timestamp`):** `h * 3600.0 + m * 60.0 + sec`.
-* **Container startup overhead (`main.rs::read_launch_overhead`):** Reads [`SUBS_RS_LAUNCH_NS`](#term-launch-ns), computes `delta = (now_ns - start_ns) / 1_000_000_000.0` ($10^9$ ns/s), and ignores values outside `[0.0, 3600.0)`.
+* **Container startup overhead (`main.rs::read_launch_overhead`):** Reads [`SUBS_RS_LAUNCH_NS`](#term-launch-ns), computes `delta = (now_ns - start_ns) / 1_000_000_000.0` (10⁹ ns/s), and ignores values outside `[0.0, 3600.0)`.
 
 ---
 
@@ -179,11 +182,11 @@ Because `.min()` runs **last**, preventing overlap always overrides the `0.7 s` 
 
 Subtitle timestamp cuts frequently split a single sentence across multiple cues. Translating cues in isolation produces fragmented grammar (especially between SVO languages like English and SOV languages like Japanese).
 
-`translate.rs::group_into_sentences(cues, MAX_SENTENCE_GAP_SECS=0.8, MAX_GROUP_CUES=5)` merges consecutive cue $i$ into the previous `SentenceGroup` $g$ if **all three** hold:
+`translate.rs::group_into_sentences(cues, MAX_SENTENCE_GAP_SECS=0.8, MAX_GROUP_CUES=5)` merges consecutive cue `i` into the previous `SentenceGroup` `g` if **all three** hold:
 
-1. $g.\text{cues.len()} < 5$ (`MAX_GROUP_CUES`)
-2. $s_i - g.\text{end} \le 0.8\text{ s}$ (`MAX_SENTENCE_GAP_SECS`)
-3. $g.\text{source}$ does **not** end with terminal sentence punctuation (`translate.rs::ends_sentence`, ignoring trailing closing quotes/brackets).
+1. `g.cues.len() < 5` (`MAX_GROUP_CUES`)
+2. `s_i - g.end <= 0.8 s` (`MAX_SENTENCE_GAP_SECS`)
+3. `g.source` does **not** end with terminal sentence punctuation (`translate.rs::ends_sentence`, ignoring trailing closing quotes/brackets).
 
 If either side uses a [no-space script](#term-cjk-nospace) (`crate::no_space_script`), the separator is `""`; otherwise `" "`.
 
@@ -195,25 +198,31 @@ If either side uses a [no-space script](#term-cjk-nospace) (`crate::no_space_scr
 
 `translate.rs::cue_char_limit(start, end, max_chars, is_cjk)` calculates the maximum readable [visible characters](#term-chars-vs-bytes) (excluding `\n`/`\r`) for a cue:
 
-* **Hard cap** (2 full lines): $\text{hard\_cap} = \max(2 \cdot \text{max\_chars},\, 1)$
-* **Effective duration**: $\text{dur} = \max(\text{end} - \text{start},\, 1.0)$
+* **Hard cap** (2 full lines): `hard_cap = max(2 * max_chars, 1)`
+* **Effective duration**: `dur = max(end - start, 1.0)`
 * **Characters per second ([CPS](#term-cps))**:
 
-$$
-\text{cps} = \begin{cases} 8.0 & \text{if CJK (ja, zh, zh-TW, ko)} \\ 18.0 & \text{otherwise} \end{cases}
-$$
+```math
+\text{cps} = \begin{cases}
+8.0 & \text{if CJK (ja, zh, zh-TW, ko)} \\
+18.0 & \text{otherwise}
+\end{cases}
+```
 
 * **Minimum floor**:
 
-$$
-\text{floor} = \begin{cases} \min(12,\, \text{hard\_cap}) & \text{if CJK} \\ \min(22,\, \text{hard\_cap}) & \text{otherwise} \end{cases}
-$$
+```math
+\text{floor} = \begin{cases}
+\min(12,\, \text{hard\_cap}) & \text{if CJK} \\
+\min(22,\, \text{hard\_cap}) & \text{otherwise}
+\end{cases}
+```
 
 * **Final limit** (`.ceil()` rounds up to the next integer):
 
-$$
+```math
 \text{limit} = \text{clamp}\!\big(\lceil \text{dur} \cdot \text{cps} \rceil,\; \text{floor},\; \text{hard\_cap}\big)
-$$
+```
 
 ```rust
 ((dur * cps).ceil() as usize).max(floor).min(hard_cap)
@@ -223,21 +232,21 @@ Defaults for `max_chars` in `main.rs::run` are **22** for CJK target languages a
 
 **Exact regime breakpoints with defaults:**
 * **CJK (`max_chars = 22`, `cps = 8.0`, `floor = 12`, `hard_cap = 44`):**
-  * `dur <= 1.5 s`: pinned at **12 chars** ($1.5 \times 8 = 12$).
-  * `1.5 s < dur < 5.5 s`: scales linearly as $\lceil 8 \times \text{dur} \rceil$ (e.g., `2.0 s` → `16` chars).
-  * `dur >= 5.5 s`: capped at **44 chars** ($5.5 \times 8 = 44$).
+  * `dur <= 1.5 s`: pinned at **12 chars** (`1.5 * 8 = 12`).
+  * `1.5 s < dur < 5.5 s`: scales linearly as `ceil(8 * dur)` (e.g., `2.0 s` → `16` chars).
+  * `dur >= 5.5 s`: capped at **44 chars** (`5.5 * 8 = 44`).
 * **Non-CJK (`max_chars = 42`, `cps = 18.0`, `floor = 22`, `hard_cap = 84`):**
-  * `dur <= 1.22 s`: pinned at **22 chars** ($22 / 18 \approx 1.22$).
-  * `1.22 s < dur < 4.67 s`: scales linearly as $\lceil 18 \times \text{dur} \rceil$ (e.g., `3.0 s` → `54` chars).
-  * `dur >= 4.67 s`: capped at **84 chars** ($84 / 18 \approx 4.67$).
+  * `dur <= 1.22 s`: pinned at **22 chars** (`22 / 18 ≈ 1.22`).
+  * `1.22 s < dur < 4.67 s`: scales linearly as `ceil(18 * dur)` (e.g., `3.0 s` → `54` chars).
+  * `dur >= 4.67 s`: capped at **84 chars** (`84 / 18 ≈ 4.67`).
 
 ### 6.2 Group Budget & Token Limits
 
-When translating a `SentenceGroup` $g$ containing $k$ original cues, its budget is the sum of its constituent cue limits (`translate.rs::translate_and_shorten`):
+When translating a `SentenceGroup` `g` containing `k` original cues, its budget is the sum of its constituent cue limits (`translate.rs::translate_and_shorten`):
 
-$$
-B_g = \max\!\left(\sum_{j=1}^{k} \text{cue\_char\_limit}(s_j, e_j, \text{max\_chars}, \text{is\_cjk}),\; 1\right)
-$$
+```math
+B_g = \max\!\left(\sum_{j=1}^{k} \text{cue\_char\_limit}(s_j,\, e_j,\, \text{max\_chars},\, \text{is\_cjk}),\; 1\right)
+```
 
 > **Note:** Summing floors can give a group of three 1-second CJK cues `12 + 12 + 12 = 36` chars, whereas one continuous 3-second cue gets `24` chars.
 
@@ -277,61 +286,70 @@ $$
 
 ## 8. Proportional Re-Splitting, Split Scoring & Two-Line Wrapping (`translate.rs`)
 
-After a `SentenceGroup` of $k$ cues is translated into a string of length $L$ characters, `translate.rs::split_translated_group` maps it back onto the original timestamps.
+After a `SentenceGroup` of `k` cues is translated into a string of length `L` characters, `translate.rs::split_translated_group` maps it back onto the original timestamps.
 
 ### 8.1 Early-Exit (Keep as One Cue)
 
 It does **not** split if:
-* $k \le 1$ or the translation is empty.
-* $L < 4k$ (too short to form $k$ meaningful cues).
-* $L \le 2 \cdot \text{max\_chars}$ **and** $g.\text{end} - g.\text{start} \le 7.0\text{ s}$.
+* `k <= 1` or the translation is empty.
+* `L < 4 * k` (too short to form `k` meaningful cues).
+* `L <= 2 * max_chars` **and** `g.end - g.start <= 7.0 s`.
 
 ### 8.2 Cumulative Weighting
 
-Each cue $i \in [0, k-1]$ gets a weight $w_i$ based on source character lengths (falling back to durations if total source length is `0`):
+Each cue `i` in `[0, k-1]` gets a weight `w_i` based on source character lengths (falling back to durations if total source length is `0`):
 
-$$
-w_i = \begin{cases} \dfrac{\text{src\_len}_i}{\sum_j \text{src\_len}_j} & \text{if } \sum_j \text{src\_len}_j > 0 \\ \dfrac{\max(e_i - s_i,\, 0.1)}{\sum_j \max(e_j - s_j,\, 0.1)} & \text{otherwise} \end{cases}
-$$
+```math
+w_i = \begin{cases}
+\dfrac{\text{src\_len}_i}{\sum_j \text{src\_len}_j} & \text{if } \sum_j \text{src\_len}_j > 0 \\
+\dfrac{\max(e_i - s_i,\, 0.1)}{\sum_j \max(e_j - s_j,\, 0.1)} & \text{otherwise}
+\end{cases}
+```
 
-For cue $i < k - 1$, the ideal split index is:
+For cue `i < k - 1`, the ideal split index is:
 
-$$
+```math
 W_i = \sum_{j=0}^{i} w_j, \qquad \text{target}_i = \text{round}(L \cdot W_i)
-$$
+```
 
 To guarantee at least 1 character per remaining cue, the search is bounded to:
 
-$$
+```math
 \text{lo} = \min(\text{start\_idx} + 1,\; L - (k - 1 - i)), \qquad \text{hi} = \max(L - (k - 1 - i),\; \text{lo})
-$$
+```
 
 ### 8.3 Split Index Cost Function
 
-Both `translate.rs::best_split_index` (group splitting) and `translate.rs::wrap_cue_text` (2-line wrapping around $\text{mid} = \lfloor L/2 \rfloor$) minimize the same penalty score over candidate indices $i \in [\text{lo}, \text{hi}]$, where `prev = chars[i - 1]` and `next = chars[i]`:
+Both `translate.rs::best_split_index` (group splitting) and `translate.rs::wrap_cue_text` (2-line wrapping around `mid = floor(L / 2)`) minimize the same penalty score over candidate indices `i` in `[lo, hi]`, where `prev = chars[i - 1]` and `next = chars[i]`:
 
 1. **Forbidden starts (`is_no_line_start(next)`):** Skipped completely. Enforces [Kinsoku Shori](#term-kinsoku) and protects [combining marks](#term-combining) (diacritics, vowel signs, harakat, variation selectors), sentence/clause punctuation, closing brackets/quotes across multiple scripts, Japanese small kana (`っ`, `ゃ`, `ゅ`, `ょ`, etc.), and iteration/prolonged marks (`々`, `ー`, `〜`).
-2. **Distance penalty:** $d = |i - \text{target}|$
+2. **Distance penalty:** `d = |i - target|`
 3. **Boundary penalty:**
 
-$$
-\text{score}(i) = \begin{cases} d & \text{if } \text{prev} \text{ or } \text{next} \text{ is whitespace} \\ d + 1 & \text{if } \text{is\_break\_after\_punct}(\text{prev}) \\ d + 4 & \text{if text has Japanese kana and } \text{prev} \in \{\text{は, が, を, に, で, と, も, の}\} \\ d + 12 & \text{if } \text{spaceless} \\ \text{skip} & \text{otherwise} \end{cases}
-$$
+```math
+\text{score}(i) = \begin{cases}
+d & \text{if } \text{prev} \text{ or } \text{next} \text{ is whitespace} \\
+d + 1 & \text{if } \text{is\_break\_after\_punct}(\text{prev}) \\
+d + 4 & \text{if text has Japanese kana and } \text{prev} \in \{\text{は, が, を, に, で, と, も, の}\} \\
+d + 12 & \text{if } \text{spaceless} \\
+\text{skip} & \text{otherwise}
+\end{cases}
+```
 
-**Why `+1`, `+4`, `+12`?** They measure break awkwardness in *character-distance units*. A Japanese particle break (`+4`) beats an arbitrary mid-word Kanji split (`+12`) whenever the particle is within **8 characters** of the target ($d + 4 < d' + 12 \iff d - d' < 8$).
+**Why `+1`, `+4`, `+12`?** They measure break awkwardness in *character-distance units*. A Japanese particle break (`+4`) beats an arbitrary mid-word Kanji split (`+12`) whenever the particle is within **8 characters** of the target (`d + 4 < d' + 12` ⇔ `d - d' < 8`).
 
 ### 8.4 Two-Line Cue Wrapping (`wrap_cue_text`)
 
-1. Splits existing lines (and any LLM-inserted `" / "` separators). If there are $\le 2$ lines and all are $\le \text{max\_chars}$, they are kept as-is.
-2. Otherwise, flattens the lines and returns a single line if $L \le \text{max\_chars}$.
+1. Splits existing lines (and any LLM-inserted `" / "` separators). If there are `<= 2` lines and all are `<= max_chars`, they are kept as-is.
+2. Otherwise, flattens the lines and returns a single line if `L <= max_chars`.
 3. For a balanced 2-line split, computes the valid window so neither line exceeds `max_chars`:
 
-$$
+```math
 \text{min\_split} = \max(L - \text{max\_chars},\, 1), \qquad \text{max\_split} = \min(\text{max\_chars},\, L - 1)
-$$
+```
 
 *Worked example:* for `L = 26, max_chars = 18`, `mid = 13`, `min_split = 8`, and `max_split = 18`. Searching `[8, 18]` guarantees both lines stay `<= 18` chars.
-4. Searches `best_in_range(min_split, max_split)` around $\text{mid} = \lfloor L/2 \rfloor$, falling back to `best_in_range(1, L - 1)` and finally `clamp(mid, 1, L - 1)`.
+4. Searches `best_in_range(min_split, max_split)` around `mid = floor(L / 2)`, falling back to `best_in_range(1, L - 1)` and finally `clamp(mid, 1, L - 1)`.
 
 ---
 
@@ -345,7 +363,7 @@ $$
 
 | Use Case | Best Pick | Alternative / Fast | Why |
 | :--- | :--- | :--- | :--- |
-| **Japanese $\leftrightarrow$ Any (Best Quality)** | **`plamo3-8b`** (5.3 GB, ~10 tok/s) | **`plamo3-2b`** (1.8 GB, ~50 tok/s) | Dedicated Japanese translation specialist; `auto_pick_translation_model` picks `plamo-3-translate-8b` first whenever `ja` is source or target. |
+| **Japanese ↔ Any (Best Quality)** | **`plamo3-8b`** (5.3 GB, ~10 tok/s) | **`plamo3-2b`** (1.8 GB, ~50 tok/s) | Dedicated Japanese translation specialist; `auto_pick_translation_model` picks `plamo-3-translate-8b` first whenever `ja` is source or target. |
 | **Multilingual / Non-JA (Best Balance)** | **`hy-mt2-7b`** (4.6 GB, ~12 tok/s) | **`hy-mt2-1.8b`** (1.2 GB, fast) | Tencent MT specialist (30+ languages); strong fidelity and low hallucination. Auto-picked after PLaMo for non-JA pairs. |
 | **Multilingual / Highest Possible Quality** | **`hy-mt2-30b`** (18.2 GB, ~15 tok/s) | **`qwen3.5-35b`** (16.6 GB, ~18 tok/s) | [MoE](#term-dense-moe) specialists; **TIGHT** on system RAM alongside 4 GB VRAM. Only worth it for short films or overnight batch jobs. |
 | **Single-Pass Translate + Condense (Fastest, No Swap)** | **`qwen3.5-4b`** (2.7 GB, ~40 tok/s) | **`gemma4-e2b`** (3.1 GB, ~30 tok/s) or **`qwen3.5-2b`** (1.3 GB, ~70 tok/s) | Fits **fully in 4 GB VRAM**. Batches 10 groups at a time and shortens in the same pass, avoiding a `llama-swap` model reload. |
@@ -361,14 +379,14 @@ $$
 
 ### 9.2 Trade-offs on the RTX 3050 Ti Mobile (4 GB VRAM)
 
-* **Full-GPU models ($\le 3.1\text{ GB}$):** `qwen3.5-4b`, `qwen3.5-2b`, `gemma4-e2b`, `plamo3-2b`, `hy-mt2-1.8b`. Very fast (30–100+ tok/s), minimal heat, and **no PCIe bottleneck**.
+* **Full-GPU models (≤ 3.1 GB):** `qwen3.5-4b`, `qwen3.5-2b`, `gemma4-e2b`, `plamo3-2b`, `hy-mt2-1.8b`. Very fast (30–100+ tok/s), minimal heat, and **no PCIe bottleneck**.
 * **Partially offloaded [dense](#term-dense-moe) models (4.6–6.2 GB):** `hy-mt2-7b`, `plamo3-8b`, `qwen3.5-9b`. Noticeable drop to ~8–12 tok/s because layers spill into system RAM, though translation quality improves significantly.
 * **[MoE](#term-dense-moe) models with experts in RAM (12–18+ GB):** `qwen3.6-35b`, `hy-mt2-30b`, `qwen3.5-35b`. High quality and decent tok/s (~15–20 tok/s) because only a small subset of experts activate per token, **but** they are marked `TIGHT`—leaving little free RAM for Whisper, browsers, or video players.
 * **One-pass (`Chat`) vs. Two-stage (`HyMt`/`PlamoTranslate`):** Dedicated MT models give cleaner literal translations, but require **one model swap** on `llama-swap` to shorten over-budget cues with a chat model. For a 2-hour movie, `qwen3.5-4b` in single-pass batched mode is significantly faster.
 
 ### 9.3 Estimated Time Performance (RTX 3050 Ti Mobile)
 
-Assuming a typical **1-hour movie** ($\approx 700\text{–}900$ cues, $\approx 450\text{–}600$ sentence groups, ~20–30 tokens/group):
+Assuming a typical **1-hour movie** (~700–900 cues, ~450–600 sentence groups, ~20–30 tokens/group):
 
 | Pipeline | Translation Stage | Shortening Stage | Approx. Total LLM Time |
 | :--- | :--- | :--- | :--- |
