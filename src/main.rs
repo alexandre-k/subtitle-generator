@@ -41,7 +41,10 @@ pub fn fmt_dur(secs: f64) -> String {
 fn read_launch_overhead() -> Option<f64> {
     let raw = std::env::var("SUBS_RS_LAUNCH_NS").ok()?;
     let start_ns: u128 = raw.trim().parse().ok()?;
-    let now_ns = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_nanos();
+    let now_ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
     let delta = now_ns.checked_sub(start_ns)? as f64 / 1_000_000_000.0;
     if (0.0..3600.0).contains(&delta) {
         Some(delta)
@@ -56,14 +59,21 @@ fn print_timing_summary(steps: &[TimedStep], total: f64) {
         if st.detail.is_empty() {
             eprintln!("  {:<25}: {:>9}", st.name, fmt_dur(st.secs));
         } else {
-            eprintln!("  {:<25}: {:>9}  ({})", st.name, fmt_dur(st.secs), st.detail);
+            eprintln!(
+                "  {:<25}: {:>9}  ({})",
+                st.name,
+                fmt_dur(st.secs),
+                st.detail
+            );
         }
     }
     eprintln!("  {:<25}: {:>9}", "Total", fmt_dur(total));
 }
 
 #[derive(Parser)]
-#[command(about = "Make .srt subtitles from speech with Whisper (whisper.cpp), optionally translating & shortening via llama-swap")]
+#[command(
+    about = "Make .srt subtitles from speech with Whisper (whisper.cpp), optionally translating & shortening via llama-swap"
+)]
 struct Args {
     /// Video, audio, or existing .srt file (with --to, skips Whisper)
     media: PathBuf,
@@ -139,19 +149,32 @@ fn load_audio(path: &Path) -> Result<Vec<f32>, String> {
         .spawn()
         .map_err(|e| format!("could not run ffmpeg ({e}); install it in this container"))?;
     let mut bytes = Vec::new();
-    child.stdout.take().unwrap().read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    child
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
     let status = child.wait().map_err(|e| e.to_string())?;
     if !status.success() || bytes.is_empty() {
-        return Err(format!("ffmpeg could not read the audio of {}", path.display()));
+        return Err(format!(
+            "ffmpeg could not read the audio of {}",
+            path.display()
+        ));
     }
-    Ok(bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect())
+    Ok(bytes
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect())
 }
 
 /// Scripts written without spaces between words: every token is its own unit and is joined without a space.
 pub(crate) fn no_space_script(s: &str) -> bool {
-    s.chars().any(|c| matches!(c as u32,
+    s.chars().any(|c| {
+        matches!(c as u32,
         0x3040..=0x30FF | 0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0xF900..=0xFAFF | // Japanese, Chinese
-        0x0E00..=0x0E7F | 0x1780..=0x17FF | 0x0E80..=0x0EFF | 0x1000..=0x109F))  // Thai, Khmer, Lao, Burmese
+        0x0E00..=0x0E7F | 0x1780..=0x17FF | 0x0E80..=0x0EFF | 0x1000..=0x109F)
+    }) // Thai, Khmer, Lao, Burmese
 }
 
 /// Whisper tokens (sub-words with times in 10 ms units) -> words.
@@ -169,7 +192,12 @@ pub fn tokens_to_words(tokens: &[(String, i64, i64)]) -> Vec<Word> {
                 w.text.push_str(text); // continuation of the same word
                 w.end = end;
             }
-            _ => words.push(Word { text: text.trim().to_string(), start, end, space_before: leading_space }),
+            _ => words.push(Word {
+                text: text.trim().to_string(),
+                start,
+                end,
+                space_before: leading_space,
+            }),
         }
     }
     words.retain(|w| !w.text.is_empty());
@@ -177,10 +205,21 @@ pub fn tokens_to_words(tokens: &[(String, i64, i64)]) -> Vec<Word> {
 }
 
 /// Group words into subtitles: at most `max_lines` lines of `max_chars`, split at pauses and sentence ends.
-pub fn build_cues(words: &[Word], max_chars: usize, max_lines: usize, max_secs: f64, gap: f64) -> Vec<(f64, f64, String)> {
+pub fn build_cues(
+    words: &[Word],
+    max_chars: usize,
+    max_lines: usize,
+    max_secs: f64,
+    gap: f64,
+) -> Vec<(f64, f64, String)> {
     let mut cues = Vec::new();
-    let (mut lines, mut line, mut first, mut last): (Vec<String>, String, Option<f64>, f64) = (vec![], String::new(), None, 0.0);
-    let flush = |cues: &mut Vec<(f64, f64, String)>, lines: &mut Vec<String>, line: &mut String, first: &mut Option<f64>, last: f64| {
+    let (mut lines, mut line, mut first, mut last): (Vec<String>, String, Option<f64>, f64) =
+        (vec![], String::new(), None, 0.0);
+    let flush = |cues: &mut Vec<(f64, f64, String)>,
+                 lines: &mut Vec<String>,
+                 line: &mut String,
+                 first: &mut Option<f64>,
+                 last: f64| {
         if !line.is_empty() {
             lines.push(std::mem::take(line));
         }
@@ -195,7 +234,11 @@ pub fn build_cues(words: &[Word], max_chars: usize, max_lines: usize, max_secs: 
                 flush(&mut cues, &mut lines, &mut line, &mut first, last);
             }
         }
-        let sep = if line.is_empty() || !w.space_before { "" } else { " " };
+        let sep = if line.is_empty() || !w.space_before {
+            ""
+        } else {
+            " "
+        };
         let cand_len = line.chars().count() + sep.len() + w.text.chars().count();
         if cand_len > max_chars && !line.is_empty() {
             if lines.len() + 1 >= max_lines {
@@ -221,16 +264,30 @@ pub fn build_cues(words: &[Word], max_chars: usize, max_lines: usize, max_secs: 
     // no overlaps; every subtitle visible for at least 0.7 s when there is room
     let n = cues.len();
     for i in 0..n {
-        let next = if i + 1 < n { cues[i + 1].0 } else { cues[i].1 + 2.0 };
+        let next = if i + 1 < n {
+            cues[i + 1].0
+        } else {
+            cues[i].1 + 2.0
+        };
         let (s, e) = (cues[i].0, cues[i].1);
-        cues[i].1 = if next > s { e.max(s + 0.7).min(next - 0.05) } else { e };
+        cues[i].1 = if next > s {
+            e.max(s + 0.7).min(next - 0.05)
+        } else {
+            e
+        };
     }
     cues
 }
 
 pub fn ts(t: f64) -> String {
     let ms = (t.max(0.0) * 1000.0).round() as u64;
-    format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+    format!(
+        "{:02}:{:02}:{:02},{:03}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
 }
 
 fn main() {
@@ -247,17 +304,39 @@ fn main() {
 fn format_srt(cues: &[(f64, f64, String)]) -> String {
     let mut srt = String::new();
     for (i, (s, e, text)) in cues.iter().enumerate() {
-        srt.push_str(&format!("{}\n{} --> {}\n{}\n\n", i + 1, ts(*s), ts(*e), text));
+        srt.push_str(&format!(
+            "{}\n{} --> {}\n{}\n\n",
+            i + 1,
+            ts(*s),
+            ts(*e),
+            text
+        ));
     }
     srt
 }
 
-fn default_output_path(media: &Path, whisper_translate: bool, target_code: Option<&str>) -> PathBuf {
+fn default_output_path(
+    media: &Path,
+    whisper_translate: bool,
+    target_code: Option<&str>,
+) -> PathBuf {
     let parent = media.parent().unwrap_or_else(|| Path::new(""));
-    let stem = media.file_stem().and_then(|s| s.to_str()).unwrap_or("output");
-    let base_stem = if media.extension().is_some_and(|e| e.eq_ignore_ascii_case("srt")) {
+    let stem = media
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("output");
+    let base_stem = if media
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("srt"))
+    {
         match stem.rsplit_once('.') {
-            Some((prefix, ext)) if !prefix.is_empty() && matches!(ext.len(), 2..=5) && ext.chars().all(|c| c.is_ascii_alphabetic() || c == '-') => prefix,
+            Some((prefix, ext))
+                if !prefix.is_empty()
+                    && matches!(ext.len(), 2..=5)
+                    && ext.chars().all(|c| c.is_ascii_alphabetic() || c == '-') =>
+            {
+                prefix
+            }
             _ => stem,
         }
     } else {
@@ -270,17 +349,27 @@ fn default_output_path(media: &Path, whisper_translate: bool, target_code: Optio
     } else {
         format!("{base_stem}.srt")
     };
-    if parent.as_os_str().is_empty() { PathBuf::from(name) } else { parent.join(name) }
+    if parent.as_os_str().is_empty() {
+        PathBuf::from(name)
+    } else {
+        parent.join(name)
+    }
 }
 
 fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), String> {
     if !a.media.is_file() {
         return Err(format!("not found: {}", a.media.display()));
     }
-    let is_srt_input = a.media.extension().is_some_and(|e| e.eq_ignore_ascii_case("srt"));
+    let is_srt_input = a
+        .media
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("srt"));
     let target = a.to.as_deref().map(translate::parse_lang);
     let max_chars = a.max_chars.unwrap_or_else(|| {
-        if target.as_ref().is_some_and(|(code, _)| translate::is_cjk_code(code)) {
+        if target
+            .as_ref()
+            .is_some_and(|(code, _)| translate::is_cjk_code(code))
+        {
             22
         } else {
             42
@@ -289,7 +378,9 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
     let whisper_max_chars = a.max_chars.unwrap_or(42);
 
     if is_srt_input && target.is_none() {
-        return Err("input is already an .srt file; pass --to <lang> (e.g. --to ja) to translate it".into());
+        return Err(
+            "input is already an .srt file; pass --to <lang> (e.g. --to ja) to translate it".into(),
+        );
     }
 
     let mut steps: Vec<TimedStep> = Vec::new();
@@ -314,22 +405,45 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             secs: read_secs,
             detail: format!("{} cues", cues.len()),
         });
-        let src = if a.lang != "auto" { Some(a.lang.clone()) } else { None };
+        let src = if a.lang != "auto" {
+            Some(a.lang.clone())
+        } else {
+            None
+        };
         (cues, src, None)
     } else {
         if !Path::new(&a.model).is_file() {
-            return Err(format!("model not found: {} (download it with the setup script, or pass --model)", a.model));
+            return Err(format!(
+                "model not found: {} (download it with the setup script, or pass --model)",
+                a.model
+            ));
         }
         let gpu = cfg!(any(feature = "cuda", feature = "vulkan")) && !a.cpu;
-        let device_label = if gpu { if cfg!(feature = "cuda") { "GPU (CUDA)" } else { "GPU (Vulkan)" } } else { "CPU" };
-        let model_name = Path::new(&a.model).file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let device_label = if gpu {
+            if cfg!(feature = "cuda") {
+                "GPU (CUDA)"
+            } else {
+                "GPU (Vulkan)"
+            }
+        } else {
+            "CPU"
+        };
+        let model_name = Path::new(&a.model)
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
 
         let t_audio = Instant::now();
         eprintln!("Reading audio with ffmpeg ...");
         let audio = load_audio(&a.media)?;
         let audio_secs = t_audio.elapsed().as_secs_f64();
         let dur = audio.len() as f64 / 16000.0;
-        eprintln!("  Decoded {:.1} min of audio in {}", dur / 60.0, fmt_dur(audio_secs));
+        eprintln!(
+            "  Decoded {:.1} min of audio in {}",
+            dur / 60.0,
+            fmt_dur(audio_secs)
+        );
         steps.push(TimedStep {
             name: "Audio decode (ffmpeg)",
             secs: audio_secs,
@@ -342,8 +456,11 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             let mut cp = WhisperContextParameters::default();
             cp.use_gpu(gpu);
             eprintln!("Loading {model_name} on the {device_label} ...");
-            let ctx = WhisperContext::new_with_params(&a.model, cp).map_err(|e| format!("could not load the model: {e:?}"))?;
-            let mut state = ctx.create_state().map_err(|e| format!("could not create state: {e:?}"))?;
+            let ctx = WhisperContext::new_with_params(&a.model, cp)
+                .map_err(|e| format!("could not load the model: {e:?}"))?;
+            let mut state = ctx
+                .create_state()
+                .map_err(|e| format!("could not create state: {e:?}"))?;
             let load_secs = t_load.elapsed().as_secs_f64();
             eprintln!("  Loaded in {}", fmt_dur(load_secs));
 
@@ -352,7 +469,9 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             p.set_translate(a.translate);
             p.set_token_timestamps(true);
             p.set_no_context(true); // avoids the repeated-line loops Whisper can fall into on long films
-            let avail = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+            let avail = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(4);
             let n_threads = resolve_threads(a.threads, gpu, avail);
             p.set_n_threads(n_threads);
             p.set_print_progress(false);
@@ -363,24 +482,38 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             p.set_progress_callback_safe(move |pct: i32| {
                 eprint!("\r  {pct:3}%  ({})   ", fmt_dur(t0.elapsed().as_secs_f64()));
             });
-            eprintln!("Transcribing {:.1} min of audio ({n_threads} CPU threads) ...", dur / 60.0);
-            state.full(p, &audio).map_err(|e| format!("transcription failed: {e:?}"))?;
+            eprintln!(
+                "Transcribing {:.1} min of audio ({n_threads} CPU threads) ...",
+                dur / 60.0
+            );
+            state
+                .full(p, &audio)
+                .map_err(|e| format!("transcription failed: {e:?}"))?;
 
             let mut tokens = Vec::new();
             for seg in state.as_iter() {
                 for i in 0..seg.n_tokens() {
                     if let Some(t) = seg.get_token(i) {
                         let d = t.token_data();
-                        tokens.push((t.to_str_lossy().map(|s| s.into_owned()).unwrap_or_default(), d.t0, d.t1));
+                        tokens.push((
+                            t.to_str_lossy().map(|s| s.into_owned()).unwrap_or_default(),
+                            d.t0,
+                            d.t1,
+                        ));
                     }
                 }
             }
             let transcribe_secs = t0.elapsed().as_secs_f64();
-            let lang = whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_string);
+            let lang =
+                whisper_rs::get_lang_str(state.full_lang_id_from_state()).map(str::to_string);
             (tokens, lang, load_secs, transcribe_secs)
         };
         let rtf = dur / transcribe_secs.max(0.001);
-        eprintln!("\r  100%  ({}) — {:.1}x real time", fmt_dur(transcribe_secs), rtf);
+        eprintln!(
+            "\r  100%  ({}) — {:.1}x real time",
+            fmt_dur(transcribe_secs),
+            rtf
+        );
         steps.push(TimedStep {
             name: "Whisper model load",
             secs: load_secs,
@@ -401,7 +534,11 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             secs: cues_secs,
             detail: format!("{} cues", cues.len()),
         });
-        let summary = format!("{:.1} min in {} ({rtf:.1}x real time)", dur / 60.0, fmt_dur(transcribe_secs));
+        let summary = format!(
+            "{:.1} min in {} ({rtf:.1}x real time)",
+            dur / 60.0,
+            fmt_dur(transcribe_secs)
+        );
         (cues, lang, Some(summary))
     };
 
@@ -417,7 +554,11 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
                 std::fs::write(&src_out, format_srt(&cues))
                     .map_err(|e| format!("could not write {}: {e}", src_out.display()))?;
                 let src_secs = t_src.elapsed().as_secs_f64();
-                eprintln!("Saved source subtitles -> {} ({})", src_out.display(), fmt_dur(src_secs));
+                eprintln!(
+                    "Saved source subtitles -> {} ({})",
+                    src_out.display(),
+                    fmt_dur(src_secs)
+                );
                 if let Some(last) = steps.iter_mut().find(|s| s.name == "Building cues") {
                     last.secs += src_secs;
                 }
@@ -430,14 +571,21 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             api_key: translate::resolve_api_key(a.llm_key.as_deref()),
             no_shorten: a.no_shorten,
         };
-        let (translated, translate_steps) =
-            translate::translate_and_shorten(&cues, detected_lang.as_deref(), tgt_code, &tgt_name, max_chars, &llm_cfg)?;
+        let (translated, translate_steps) = translate::translate_and_shorten(
+            &cues,
+            detected_lang.as_deref(),
+            tgt_code,
+            &tgt_name,
+            max_chars,
+            &llm_cfg,
+        )?;
         cues = translated;
         steps.extend(translate_steps);
     }
 
     let t_write = Instant::now();
-    std::fs::write(&out, format_srt(&cues)).map_err(|e| format!("could not write {}: {e}", out.display()))?;
+    std::fs::write(&out, format_srt(&cues))
+        .map_err(|e| format!("could not write {}: {e}", out.display()))?;
     steps.push(TimedStep {
         name: "Writing SRT",
         secs: t_write.elapsed().as_secs_f64(),
@@ -449,7 +597,11 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
 
     let lang_label = detected_lang.as_deref().unwrap_or("?");
     if let Some(summary) = timing_summary {
-        eprintln!("\nDone: {} subtitles, source language '{lang_label}', {summary}\n-> {}", cues.len(), out.display());
+        eprintln!(
+            "\nDone: {} subtitles, source language '{lang_label}', {summary}\n-> {}",
+            cues.len(),
+            out.display()
+        );
     } else {
         eprintln!("\nDone: {} subtitles\n-> {}", cues.len(), out.display());
     }
@@ -468,7 +620,10 @@ mod tests {
         assert!(words.iter().any(|w| w.text == "going"), "sub-words joined");
         let cues = build_cues(&words, 42, 2, 6.0, 0.8);
         for (_, _, t) in &cues {
-            assert!(t.lines().count() <= 2 && t.lines().all(|l| l.chars().count() <= 42), "{t}");
+            assert!(
+                t.lines().count() <= 2 && t.lines().all(|l| l.chars().count() <= 42),
+                "{t}"
+            );
         }
         for w in cues.windows(2) {
             assert!(w[0].1 <= w[1].0, "no overlap");
@@ -477,8 +632,11 @@ mod tests {
 
     #[test]
     fn japanese_has_no_spaces() {
-        let toks: Vec<(String, i64, i64)> = ["今日", "は", "雨", "です", "。"].iter().enumerate()
-            .map(|(i, t)| (t.to_string(), i as i64 * 20, i as i64 * 20 + 15)).collect();
+        let toks: Vec<(String, i64, i64)> = ["今日", "は", "雨", "です", "。"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.to_string(), i as i64 * 20, i as i64 * 20 + 15))
+            .collect();
         let cues = build_cues(&tokens_to_words(&toks), 42, 2, 6.0, 0.8);
         assert_eq!(cues[0].2, "今日は雨です。");
     }
@@ -507,11 +665,29 @@ mod tests {
 
     #[test]
     fn output_paths() {
-        assert_eq!(default_output_path(Path::new("/v/movie.mp4"), false, None), PathBuf::from("/v/movie.srt"));
-        assert_eq!(default_output_path(Path::new("/v/movie.mp4"), true, None), PathBuf::from("/v/movie.en.srt"));
-        assert_eq!(default_output_path(Path::new("/v/movie.2020.mp4"), true, None), PathBuf::from("/v/movie.2020.en.srt"));
-        assert_eq!(default_output_path(Path::new("/v/movie.mp4"), false, Some("ja")), PathBuf::from("/v/movie.ja.srt"));
-        assert_eq!(default_output_path(Path::new("/v/movie.srt"), false, Some("ja")), PathBuf::from("/v/movie.ja.srt"));
-        assert_eq!(default_output_path(Path::new("/v/movie.en.srt"), false, Some("ja")), PathBuf::from("/v/movie.ja.srt"));
+        assert_eq!(
+            default_output_path(Path::new("/v/movie.mp4"), false, None),
+            PathBuf::from("/v/movie.srt")
+        );
+        assert_eq!(
+            default_output_path(Path::new("/v/movie.mp4"), true, None),
+            PathBuf::from("/v/movie.en.srt")
+        );
+        assert_eq!(
+            default_output_path(Path::new("/v/movie.2020.mp4"), true, None),
+            PathBuf::from("/v/movie.2020.en.srt")
+        );
+        assert_eq!(
+            default_output_path(Path::new("/v/movie.mp4"), false, Some("ja")),
+            PathBuf::from("/v/movie.ja.srt")
+        );
+        assert_eq!(
+            default_output_path(Path::new("/v/movie.srt"), false, Some("ja")),
+            PathBuf::from("/v/movie.ja.srt")
+        );
+        assert_eq!(
+            default_output_path(Path::new("/v/movie.en.srt"), false, Some("ja")),
+            PathBuf::from("/v/movie.ja.srt")
+        );
     }
 }

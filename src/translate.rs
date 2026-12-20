@@ -1,5 +1,7 @@
 //! OpenAI-compatible (llama-swap) subtitle translation & movie reading-speed shortening.
 //!
+//! - Groups consecutive cues that belong to the same sentence before translating so that
+//!   timestamp cuts mid-sentence are not translated as separate sentences.
 //! - Chat/instruct models (qwen3.5, gemma-4, ...): translates in contextual batches and
 //!   condenses to movie reading speed in the same pass, with a safety-net shortening pass on the
 //!   same loaded model for any cue that is still too long.
@@ -15,6 +17,8 @@ use std::time::Instant;
 
 const BATCH_SIZE: usize = 10;
 const CONTEXT_CUES: usize = 2;
+const MAX_SENTENCE_GAP_SECS: f64 = 0.8;
+const MAX_GROUP_CUES: usize = 5;
 
 #[derive(Clone, Debug)]
 pub struct LlmConfig {
@@ -32,6 +36,15 @@ pub enum ModelKind {
     Chat,
 }
 
+#[derive(Clone, Debug)]
+struct SentenceGroup {
+    start: f64,
+    end: f64,
+    source: String,
+    /// Original (start, end, char_len) of each cue in this group.
+    cues: Vec<(f64, f64, usize)>,
+}
+
 pub fn default_llm_url() -> String {
     if let Ok(u) = std::env::var("LLM_URL") {
         let trimmed = u.trim();
@@ -39,7 +52,10 @@ pub fn default_llm_url() -> String {
             return normalize_base_url(trimmed);
         }
     }
-    let port = std::env::var("LLM_PORT").ok().filter(|p| !p.trim().is_empty()).unwrap_or_else(|| "9931".to_string());
+    let port = std::env::var("LLM_PORT")
+        .ok()
+        .filter(|p| !p.trim().is_empty())
+        .unwrap_or_else(|| "9931".to_string());
     format!("http://127.0.0.1:{port}/v1")
 }
 
@@ -64,7 +80,10 @@ pub fn resolve_api_key(explicit: Option<&str>) -> Option<String> {
             return Some(k.trim().to_string());
         }
     }
-    if std::env::var("LLM_NO_KEY").ok().is_some_and(|v| !v.is_empty()) {
+    if std::env::var("LLM_NO_KEY")
+        .ok()
+        .is_some_and(|v| !v.is_empty())
+    {
         return None;
     }
     let llm_home = std::env::var("LLM_HOME")
@@ -90,7 +109,9 @@ pub fn parse_lang(s: &str) -> (&'static str, String) {
     match s.trim().to_lowercase().as_str() {
         "ja" | "jp" | "jpn" | "japanese" => ("ja", "Japanese".into()),
         "en" | "eng" | "english" => ("en", "English".into()),
-        "zh" | "cn" | "zho" | "chi" | "chinese" | "zh-cn" | "zh-hans" => ("zh", "Simplified Chinese".into()),
+        "zh" | "cn" | "zho" | "chi" | "chinese" | "zh-cn" | "zh-hans" => {
+            ("zh", "Simplified Chinese".into())
+        }
         "zh-tw" | "zh-hant" => ("zh-TW", "Traditional Chinese".into()),
         "ko" | "kr" | "kor" | "korean" => ("ko", "Korean".into()),
         "fr" | "fra" | "fre" | "french" => ("fr", "French".into()),
@@ -126,7 +147,11 @@ pub fn is_cjk_code(code: &str) -> bool {
 }
 
 pub fn classify_model(model_id: &str) -> ModelKind {
-    let low = model_id.split(':').next().unwrap_or(model_id).to_lowercase();
+    let low = model_id
+        .split(':')
+        .next()
+        .unwrap_or(model_id)
+        .to_lowercase();
     if low.contains("hy-mt") || low.contains("hunyuan-mt") {
         ModelKind::HyMt
     } else if low.contains("plamo")
@@ -148,8 +173,16 @@ fn is_non_chat_model(id: &str) -> bool {
 }
 
 fn is_qwen_thinking_model(model_id: &str) -> bool {
-    let low = model_id.split(':').next().unwrap_or(model_id).to_lowercase();
-    low.contains("qwen3.5") || low.contains("qwen3_5") || low.contains("qwen3.6") || low.contains("qwen3_6") || low.contains("qwen4")
+    let low = model_id
+        .split(':')
+        .next()
+        .unwrap_or(model_id)
+        .to_lowercase();
+    low.contains("qwen3.5")
+        || low.contains("qwen3_5")
+        || low.contains("qwen3.6")
+        || low.contains("qwen3_6")
+        || low.contains("qwen4")
 }
 
 fn alias_prefix(base_lower: &str) -> String {
@@ -187,7 +220,10 @@ pub fn resolve_model_name(requested: &str, available: &[String]) -> String {
                 None => m.clone(),
             };
         }
-        if let Some(m) = available.iter().find(|m| m.to_lowercase().starts_with(cand)) {
+        if let Some(m) = available
+            .iter()
+            .find(|m| m.to_lowercase().starts_with(cand))
+        {
             return match suffix {
                 Some(s) => format!("{m}:{s}"),
                 None => m.clone(),
@@ -197,7 +233,11 @@ pub fn resolve_model_name(requested: &str, available: &[String]) -> String {
     requested.to_string()
 }
 
-pub fn auto_pick_translation_model(tgt_code: &str, src_code: Option<&str>, available: &[String]) -> Result<String, String> {
+pub fn auto_pick_translation_model(
+    tgt_code: &str,
+    src_code: Option<&str>,
+    available: &[String],
+) -> Result<String, String> {
     let usable: Vec<&String> = available.iter().filter(|m| !is_non_chat_model(m)).collect();
     if usable.is_empty() {
         return Err("LLM server reported no usable models on /v1/models; pass --llm-model".into());
@@ -271,10 +311,17 @@ fn parse_srt_timestamp(s: &str) -> Option<f64> {
 }
 
 pub fn parse_srt(content: &str) -> Result<Vec<(f64, f64, String)>, String> {
-    let normalized = content.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
+    let normalized = content
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
     let mut cues = Vec::new();
     for block in normalized.split("\n\n") {
-        let lines: Vec<&str> = block.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).collect();
+        let lines: Vec<&str> = block
+            .lines()
+            .map(str::trim_end)
+            .filter(|l| !l.trim().is_empty())
+            .collect();
         if lines.is_empty() {
             continue;
         }
@@ -285,7 +332,8 @@ pub fn parse_srt(content: &str) -> Result<Vec<(f64, f64, String)>, String> {
             continue;
         };
         let e_str = e_rest.split_whitespace().next().unwrap_or("");
-        let (Some(start), Some(end)) = (parse_srt_timestamp(s_str), parse_srt_timestamp(e_str)) else {
+        let (Some(start), Some(end)) = (parse_srt_timestamp(s_str), parse_srt_timestamp(e_str))
+        else {
             continue;
         };
         let text = lines[ts_idx + 1..].join("\n").trim().to_string();
@@ -307,23 +355,263 @@ pub fn cue_char_limit(start: f64, end: f64, max_chars: usize, is_cjk: bool) -> u
     let hard_cap = (max_chars * 2).max(1);
     let dur = (end - start).max(1.0);
     let cps = if is_cjk { 8.0 } else { 18.0 };
-    let floor = if is_cjk { 12.min(hard_cap) } else { 22.min(hard_cap) };
+    let floor = if is_cjk {
+        12.min(hard_cap)
+    } else {
+        22.min(hard_cap)
+    };
     ((dur * cps).ceil() as usize).max(floor).min(hard_cap)
 }
 
-fn is_kinsoku_start(c: char) -> bool {
+/// Returns true for characters that should not start a new line or subtitle cue
+/// in any script (closing punctuation, closing brackets/quotes, combining marks,
+/// prolonged/iteration marks, and Japanese small kana).
+fn is_no_line_start(c: char) -> bool {
+    let cp = c as u32;
+
+    // 1. Combining marks, vowel signs, diacritics, and variation selectors
+    // (prevents splitting a base letter from its accent/matra/harakat/tone mark)
+    let is_combining_or_mark = matches!(
+        cp,
+        0x0300..=0x036F   // Combining Diacritical Marks (Latin, Greek, Cyrillic, Vietnamese)
+        | 0x0483..=0x0489 // Cyrillic combining marks
+        | 0x0591..=0x05BD | 0x05BF | 0x05C1..=0x05C2 | 0x05C4..=0x05C5 | 0x05C7 // Hebrew niqqud/cantillation
+        | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06DC | 0x06DF..=0x06E4 | 0x06E7..=0x06E8 | 0x06EA..=0x06ED // Arabic/Persian/Urdu
+        | 0x0900..=0x0903 | 0x093A..=0x094F | 0x0951..=0x0957 | 0x0962..=0x0963 // Devanagari
+        | 0x0981..=0x0983 | 0x09BC | 0x09BE..=0x09CD | 0x09D7 | 0x09E2..=0x09E3 // Bengali
+        | 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E // Thai
+        | 0x0EB1 | 0x0EB4..=0x0EBC | 0x0EC8..=0x0ECD // Lao
+        | 0x17B4..=0x17D3 // Khmer
+        | 0x1AB0..=0x1AFF // Combining Diacritical Marks Extended
+        | 0x1DC0..=0x1DFF // Combining Diacritical Marks Supplement
+        | 0x20D0..=0x20FF // Combining Diacritical Marks for Symbols
+        | 0xFE00..=0xFE0F // Variation Selectors
+        | 0xFE20..=0xFE2F // Combining Half Marks
+        | 0x3099..=0x309A // Japanese combining dakuten/handakuten
+    );
+    if is_combining_or_mark {
+        return true;
+    }
+
+    // 2. Universal sentence/clause punctuation, closing brackets/quotes, and script-specific marks
     matches!(
         c,
-        '。' | '、' | '，' | '．' | '」' | '』' | '）' | '】' | '！' | '？' | '!' | '?' | '.' | ',' | 'ー' | '…' | 'っ' | 'ゃ' | 'ゅ' | 'ょ' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'ッ' | 'ャ' | 'ュ' | 'ョ'
+        // ASCII / Latin / general punctuation
+        '.' | ',' | '!' | '?' | ':' | ';' | ')' | ']' | '}' | '%' | '…' | '·' | '—' | '–'
+        | '»' | '›' | '”' | '’' | '′' | '″' | '‰' | '‽'
+        // CJK / fullwidth punctuation & closing delimiters
+        | '。' | '、' | '，' | '．' | '！' | '？' | '：' | '；' | 'ー' | '〜' | '～'
+        | '」' | '』' | '）' | '】' | '〉' | '》' | '〕' | '〗' | '〙' | '〛' | '｝' | '］'
+        | '々' | 'ゝ' | 'ゞ' | 'ヽ' | 'ヾ'
+        // Arabic / Persian / Urdu
+        | '،' | '؛' | '؟' | '۔' | '٪'
+        // Indic (Devanagari, etc.)
+        | '।' | '॥' | '॰'
+        // Thai / Khmer / Lao / Myanmar
+        | 'ๆ' | 'ฯ' | '៖' | '។' | '៕' | '။' | '၊'
+        // Armenian / Ethiopic / Tibetan / Greek
+        | '։' | '՜' | '՞' | '፣' | '፤' | '።' | '་' | '།' | '༎'
+        // Japanese small kana (still respected for Japanese without affecting other scripts)
+        | 'っ' | 'ゃ' | 'ゅ' | 'ょ' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ'
+        | 'ッ' | 'ャ' | 'ュ' | 'ョ' | 'ァ' | 'ィ' | 'ゥ' | 'ェ' | 'ォ'
+        | 'ゎ' | 'ヮ' | 'ヵ' | 'ヶ'
     )
 }
 
-fn is_cjk_break_after(c: char) -> bool {
-    matches!(c, '、' | '。' | '！' | '？' | '…' | ' ' | '　')
+/// Returns true if a line or cue can naturally break right after this punctuation character.
+fn is_break_after_punct(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\u{3000}' | '\t'
+        | ',' | ';' | ':' | '.' | '!' | '?' | '…' | '—' | '–'
+        | '、' | '。' | '，' | '．' | '！' | '？' | '：' | '；'
+        | '،' | '؛' | '؟' | '۔'           // Arabic / Persian / Urdu
+        | '।' | '॥'                       // Indic
+        | '።' | '፣' | '፤'                 // Ethiopic
+        | '។' | '៕' | '៖'                 // Khmer
+        | '။' | '၊'                       // Myanmar
+        | '։' | '՜' | '՞'                 // Armenian
+        | '་' | '།' | '༎' // Tibetan
+    )
+}
+
+fn has_japanese_kana(s: &str) -> bool {
+    s.chars().any(|c| matches!(c as u32, 0x3040..=0x30FF))
 }
 
 fn is_ja_particle(c: char) -> bool {
     matches!(c, 'は' | 'が' | 'を' | 'に' | 'で' | 'と' | 'も' | 'の')
+}
+
+/// Returns true if the string ends with terminal sentence punctuation in any script,
+/// ignoring trailing closing quotes or brackets.
+fn ends_sentence(s: &str) -> bool {
+    let trimmed = s.trim_end().trim_end_matches(|c| {
+        matches!(
+            c,
+            '"' | '\''
+                | '”'
+                | '’'
+                | '»'
+                | '›'
+                | '」'
+                | '』'
+                | ')'
+                | '）'
+                | ']'
+                | '】'
+                | '}'
+                | '》'
+                | '〉'
+        )
+    });
+    trimmed.ends_with([
+        '.', '?', '!', '…', '。', '？', '！', // CJK
+        '؟', '۔', // Arabic / Urdu
+        '।', '॥', // Indic
+        '።', // Ethiopic
+        '៕', // Khmer
+        '။', // Myanmar
+        '։', '՜', '՞', // Armenian
+        '།', '༎', // Tibetan
+    ])
+}
+
+fn group_into_sentences(
+    cues: &[(f64, f64, String)],
+    max_gap: f64,
+    max_group_cues: usize,
+) -> Vec<SentenceGroup> {
+    let mut groups: Vec<SentenceGroup> = Vec::new();
+    for &(s, e, ref text) in cues {
+        let flat = flatten_source(text);
+        let char_len = flat.chars().count();
+
+        let should_merge = groups.last().is_some_and(|g| {
+            g.cues.len() < max_group_cues && (s - g.end) <= max_gap && !ends_sentence(&g.source)
+        });
+
+        if should_merge {
+            let g = groups.last_mut().unwrap();
+            let sep = if crate::no_space_script(&g.source) || crate::no_space_script(&flat) {
+                ""
+            } else {
+                " "
+            };
+            g.source.push_str(sep);
+            g.source.push_str(&flat);
+            g.end = e;
+            g.cues.push((s, e, char_len));
+        } else {
+            groups.push(SentenceGroup {
+                start: s,
+                end: e,
+                source: flat,
+                cues: vec![(s, e, char_len)],
+            });
+        }
+    }
+    groups
+}
+
+/// Find the best split index (in `chars`) near `target`, staying within `[lo, hi]`.
+fn best_split_index(chars: &[char], target: usize, lo: usize, hi: usize, spaceless: bool) -> usize {
+    if lo >= hi {
+        return lo.clamp(1, chars.len().saturating_sub(1));
+    }
+    let has_ja = chars.iter().any(|&c| matches!(c as u32, 0x3040..=0x30FF));
+    let mut best: Option<(i64, usize)> = None;
+    for i in lo..=hi {
+        let prev = chars[i - 1];
+        let next = chars[i];
+        if is_no_line_start(next) {
+            continue;
+        }
+        let dist = (i as i64 - target as i64).abs();
+        let score = if next.is_whitespace() || prev.is_whitespace() {
+            dist
+        } else if is_break_after_punct(prev) {
+            dist + 1
+        } else if has_ja && is_ja_particle(prev) {
+            dist + 4
+        } else if spaceless {
+            dist + 12
+        } else {
+            continue;
+        };
+        if best.is_none_or(|(bs, _)| score < bs) {
+            best = Some((score, i));
+        }
+    }
+    best.map(|(_, i)| i).unwrap_or_else(|| target.clamp(lo, hi))
+}
+
+/// Split a translated sentence group back onto its original cue timestamps proportionally.
+fn split_translated_group(
+    translated: &str,
+    group: &SentenceGroup,
+    max_chars: usize,
+) -> Vec<(f64, f64, String)> {
+    let flat = flatten_source(translated);
+    let k = group.cues.len();
+    if k <= 1 || flat.is_empty() {
+        return vec![(group.start, group.end, flat)];
+    }
+
+    let chars: Vec<char> = flat.chars().collect();
+    let total_chars = chars.len();
+    // If the translated sentence is too short to split into k meaningful cues, keep it together.
+    if total_chars < k * 4 {
+        return vec![(group.start, group.end, flat)];
+    }
+
+    // If the whole sentence fits comfortably in a single cue and duration is short enough, keep it as one cue.
+    if total_chars <= max_chars * 2 && (group.end - group.start) <= 7.0 {
+        return vec![(group.start, group.end, flat)];
+    }
+
+    let spaceless = crate::no_space_script(&flat);
+    let total_src_chars: usize = group.cues.iter().map(|(_, _, len)| *len).sum();
+    let total_dur: f64 = group.cues.iter().map(|(s, e, _)| (e - s).max(0.1)).sum();
+
+    let mut result = Vec::with_capacity(k);
+    let mut start_idx = 0usize;
+    let mut cum_weight = 0.0f64;
+
+    for i in 0..k {
+        let (cue_start, cue_end, cue_src_len) = group.cues[i];
+        let is_last = i + 1 == k;
+
+        let end_idx = if is_last {
+            total_chars
+        } else {
+            let weight = if total_src_chars > 0 {
+                cue_src_len as f64 / total_src_chars as f64
+            } else {
+                (cue_end - cue_start).max(0.1) / total_dur
+            };
+            cum_weight += weight;
+            let ideal = ((total_chars as f64) * cum_weight).round() as usize;
+            let remaining_cues = k - 1 - i;
+            let lo = (start_idx + 1).min(total_chars.saturating_sub(remaining_cues));
+            let hi = total_chars.saturating_sub(remaining_cues).max(lo);
+            let target = ideal.clamp(lo, hi);
+            best_split_index(&chars, target, lo, hi, spaceless)
+        };
+
+        let slice: String = chars[start_idx..end_idx].iter().collect();
+        let trimmed = slice.trim().to_string();
+        if !trimmed.is_empty() {
+            result.push((cue_start, cue_end, trimmed));
+        }
+        start_idx = end_idx;
+    }
+
+    if result.is_empty() {
+        vec![(group.start, group.end, flat)]
+    } else {
+        result
+    }
 }
 
 pub fn wrap_cue_text(text: &str, max_chars: usize) -> String {
@@ -340,7 +628,11 @@ pub fn wrap_cue_text(text: &str, max_chars: usize) -> String {
     if existing.len() <= 2 && existing.iter().all(|l| l.chars().count() <= max_chars) {
         return existing.join("\n");
     }
-    let sep = if existing.iter().any(|l| crate::no_space_script(l)) { "" } else { " " };
+    let sep = if existing.iter().any(|l| crate::no_space_script(l)) {
+        ""
+    } else {
+        " "
+    };
     let flat = existing.join(sep);
     let chars: Vec<char> = flat.chars().collect();
     let total = chars.len();
@@ -360,21 +652,25 @@ pub fn wrap_cue_text(text: &str, max_chars: usize) -> String {
         for i in lo..=hi {
             let prev = chars[i - 1];
             let next = chars[i];
-            if is_kinsoku_start(next) {
+
+            let has_ja = has_japanese_kana(&flat);
+            // inside best_in_range:
+            if is_no_line_start(next) {
                 continue;
             }
             let dist = (i as i64 - mid as i64).abs();
             let score = if next.is_whitespace() || prev.is_whitespace() {
                 dist
-            } else if spaceless && is_cjk_break_after(prev) {
+            } else if is_break_after_punct(prev) {
                 dist + 1
-            } else if spaceless && is_ja_particle(prev) {
+            } else if has_ja && is_ja_particle(prev) {
                 dist + 4
             } else if spaceless {
                 dist + 12
             } else {
                 continue;
             };
+
             if best.is_none_or(|(bs, _)| score < bs) {
                 best = Some((score, i));
             }
@@ -423,7 +719,11 @@ pub fn clean_output(raw: &str, preserve_quotes: bool) -> String {
         if chars.len() >= 2 {
             let pair = (chars[0], chars[chars.len() - 1]);
             if matches!(pair, ('"', '"') | ('“', '”') | ('「', '」') | ('『', '』')) {
-                out = chars[1..chars.len() - 1].iter().collect::<String>().trim().to_string();
+                out = chars[1..chars.len() - 1]
+                    .iter()
+                    .collect::<String>()
+                    .trim()
+                    .to_string();
             }
         }
     }
@@ -446,7 +746,11 @@ pub fn parse_numbered_lines(output: &str, count: usize) -> Vec<Option<String>> {
         if idx1 == 0 || idx1 > count {
             continue;
         }
-        let cleaned = after.trim().trim_start_matches(':').trim_start_matches('-').trim();
+        let cleaned = after
+            .trim()
+            .trim_start_matches(':')
+            .trim_start_matches('-')
+            .trim();
         if !cleaned.is_empty() {
             results[idx1 - 1] = Some(cleaned.to_string());
         }
@@ -456,18 +760,39 @@ pub fn parse_numbered_lines(output: &str, count: usize) -> Vec<Option<String>> {
 
 fn flatten_source(s: &str) -> String {
     let lines: Vec<&str> = s.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    let sep = if lines.iter().any(|l| crate::no_space_script(l)) { "" } else { " " };
+    let sep = if lines.iter().any(|l| crate::no_space_script(l)) {
+        ""
+    } else {
+        " "
+    };
     lines.join(sep)
 }
 
-fn curl_request(url: &str, api_key: Option<&str>, body: Option<&str>) -> Result<(u16, String), String> {
+fn curl_request(
+    url: &str,
+    api_key: Option<&str>,
+    body: Option<&str>,
+) -> Result<(u16, String), String> {
     let mut cmd = Command::new("curl");
-    cmd.args(["-sS", "--connect-timeout", "10", "--max-time", "600", "-w", "\n%{http_code}"]);
+    cmd.args([
+        "-sS",
+        "--connect-timeout",
+        "10",
+        "--max-time",
+        "600",
+        "-w",
+        "\n%{http_code}",
+    ]);
     if let Some(k) = api_key {
         cmd.args(["-H", &format!("Authorization: Bearer {k}")]);
     }
     if body.is_some() {
-        cmd.args(["-H", "Content-Type: application/json", "--data-binary", "@-"]);
+        cmd.args([
+            "-H",
+            "Content-Type: application/json",
+            "--data-binary",
+            "@-",
+        ]);
         cmd.stdin(Stdio::piped());
     }
     cmd.arg(url).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -477,7 +802,9 @@ fn curl_request(url: &str, api_key: Option<&str>, body: Option<&str>) -> Result<
         .map_err(|e| format!("could not run curl ({e}); install curl to use --to"))?;
     if let Some(b) = body {
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(b.as_bytes()).map_err(|e| format!("failed sending request to LLM server: {e}"))?;
+            stdin
+                .write_all(b.as_bytes())
+                .map_err(|e| format!("failed sending request to LLM server: {e}"))?;
         }
     }
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
@@ -499,7 +826,11 @@ struct LlmClient {
 
 impl LlmClient {
     fn new(base_url: String, api_key: Option<String>) -> Self {
-        Self { base_url, api_key, fast_unsupported: false }
+        Self {
+            base_url,
+            api_key,
+            fast_unsupported: false,
+        }
     }
 
     fn list_models(&self) -> Result<Vec<String>, String> {
@@ -508,7 +839,8 @@ impl LlmClient {
         if !(200..300).contains(&status) {
             return Err(format!("GET {url} returned HTTP {status}: {}", body.trim()));
         }
-        let v: Value = serde_json::from_str(&body).map_err(|e| format!("invalid /models JSON: {e}"))?;
+        let v: Value =
+            serde_json::from_str(&body).map_err(|e| format!("invalid /models JSON: {e}"))?;
         let mut ids = Vec::new();
         if let Some(arr) = v.get("data").and_then(Value::as_array) {
             for item in arr {
@@ -527,9 +859,20 @@ impl LlmClient {
         extra_kwargs: Option<Value>,
         max_tokens: Option<u32>,
     ) -> Result<String, String> {
-        let use_fast = is_qwen_thinking_model(model) && !model.contains(':') && !self.fast_unsupported;
-        let model_id = if use_fast { format!("{model}:fast") } else { model.to_string() };
-        match self.send_chat(&model_id, messages.clone(), extra_kwargs.clone(), max_tokens, false) {
+        let use_fast =
+            is_qwen_thinking_model(model) && !model.contains(':') && !self.fast_unsupported;
+        let model_id = if use_fast {
+            format!("{model}:fast")
+        } else {
+            model.to_string()
+        };
+        match self.send_chat(
+            &model_id,
+            messages.clone(),
+            extra_kwargs.clone(),
+            max_tokens,
+            false,
+        ) {
             Ok(text) => Ok(text),
             Err((status, _)) if use_fast && matches!(status, 400 | 404) => {
                 self.fast_unsupported = true;
@@ -557,7 +900,9 @@ impl LlmClient {
         if let Some(mt) = max_tokens {
             payload["max_tokens"] = json!(mt);
         }
-        let mut kwargs = extra_kwargs.and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let mut kwargs = extra_kwargs
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
         if disable_thinking_kwarg {
             kwargs.insert("enable_thinking".into(), json!(false));
         }
@@ -566,11 +911,13 @@ impl LlmClient {
         }
         let url = format!("{}/chat/completions", self.base_url);
         let body = serde_json::to_string(&payload).map_err(|e| (0, e.to_string()))?;
-        let (status, resp) = curl_request(&url, self.api_key.as_deref(), Some(&body)).map_err(|e| (0, e))?;
+        let (status, resp) =
+            curl_request(&url, self.api_key.as_deref(), Some(&body)).map_err(|e| (0, e))?;
         if !(200..300).contains(&status) {
             return Err((status, resp.trim().chars().take(400).collect()));
         }
-        let v: Value = serde_json::from_str(&resp).map_err(|e| (status, format!("invalid JSON response: {e}")))?;
+        let v: Value = serde_json::from_str(&resp)
+            .map_err(|e| (status, format!("invalid JSON response: {e}")))?;
         let content = v
             .pointer("/choices/0/message/content")
             .and_then(Value::as_str)
@@ -600,7 +947,12 @@ fn translate_hymt_cue(
             "{ctx}\n\nReference the above information and translate the following text into {tgt_name}. Note that you should only output the translated result without any additional explanation:\n{src_text}"
         )
     };
-    let raw = client.chat(model, json!([{"role": "user", "content": prompt}]), None, Some(256))?;
+    let raw = client.chat(
+        model,
+        json!([{"role": "user", "content": prompt}]),
+        None,
+        Some(256),
+    )?;
     Ok(clean_output(&raw, source_is_quoted(src_text)))
 }
 
@@ -625,7 +977,12 @@ fn translate_plamo_cue(
             kwargs.insert("source_lang".into(), json!(sc));
         }
     }
-    let raw = client.chat(model, Value::Array(messages), Some(Value::Object(kwargs)), Some(256))?;
+    let raw = client.chat(
+        model,
+        Value::Array(messages),
+        Some(Value::Object(kwargs)),
+        Some(256),
+    )?;
     Ok(clean_output(&raw, source_is_quoted(src_text)))
 }
 
@@ -639,11 +996,11 @@ fn translate_chat_batch(
 ) -> Result<Vec<Option<String>>, String> {
     let system = if shorten {
         format!(
-            "You are a professional movie subtitle translator. Translate each numbered cue into natural, concise {tgt_name} subtitles that fit comfortably within each cue's max character count for comfortable reading on screen. Output ONLY the numbered translations as `[1] ...`, `[2] ...`, one line per cue (use `/` if you want a line break). No explanations or quotes."
+            "You are a professional movie subtitle translator. Translate each numbered sentence into natural, concise {tgt_name} subtitles that fit comfortably within each item's max character count for comfortable reading on screen. Output ONLY the numbered translations as `[1] ...`, `[2] ...`, one line per item (use `/` if you want a line break). No explanations or quotes."
         )
     } else {
         format!(
-            "You are a professional movie subtitle translator. Translate each numbered cue into natural {tgt_name} subtitles. Output ONLY the numbered translations as `[1] ...`, `[2] ...`, one line per cue (use `/` if you want a line break). No explanations or quotes."
+            "You are a professional movie subtitle translator. Translate each numbered sentence into natural {tgt_name} subtitles. Output ONLY the numbered translations as `[1] ...`, `[2] ...`, one line per item (use `/` if you want a line break). No explanations or quotes."
         )
     };
     let mut user = String::new();
@@ -654,7 +1011,7 @@ fn translate_chat_batch(
         }
         user.push('\n');
     }
-    user.push_str("Translate these cues:\n");
+    user.push_str("Translate these items:\n");
     for (i, (src, budget)) in batch.iter().enumerate() {
         if shorten {
             user.push_str(&format!("[{}] (max {budget} chars) {src}\n", i + 1));
@@ -688,9 +1045,16 @@ fn translate_chat_single(
             "Translate this movie subtitle into natural, concise {tgt_name} in at most {budget} characters so viewers can read it quickly. Output only the translation:\n{src_text}"
         )
     } else {
-        format!("Translate this movie subtitle into natural {tgt_name}. Output only the translation:\n{src_text}")
+        format!(
+            "Translate this movie subtitle into natural {tgt_name}. Output only the translation:\n{src_text}"
+        )
     };
-    let raw = client.chat(model, json!([{"role": "user", "content": prompt}]), None, Some(192))?;
+    let raw = client.chat(
+        model,
+        json!([{"role": "user", "content": prompt}]),
+        None,
+        Some(192),
+    )?;
     Ok(clean_output(&raw, source_is_quoted(src_text)))
 }
 
@@ -705,7 +1069,12 @@ fn shorten_single_cue(
     let prompt = format!(
         "Shorten this {tgt_name} movie subtitle to AT MOST {budget} characters while keeping the core meaning and natural spoken tone. Output only the shortened subtitle:\n{flat}"
     );
-    let raw = client.chat(model, json!([{"role": "user", "content": prompt}]), None, Some(160))?;
+    let raw = client.chat(
+        model,
+        json!([{"role": "user", "content": prompt}]),
+        None,
+        Some(160),
+    )?;
     Ok(clean_output(&raw, source_is_quoted(&flat)))
 }
 
@@ -714,7 +1083,10 @@ fn source_is_quoted(s: &str) -> bool {
     if chars.len() < 2 {
         return false;
     }
-    matches!((chars[0], chars[chars.len() - 1]), ('"', '"') | ('“', '”') | ('「', '」') | ('『', '』'))
+    matches!(
+        (chars[0], chars[chars.len() - 1]),
+        ('"', '"') | ('“', '”') | ('「', '」') | ('『', '』')
+    )
 }
 
 pub fn translate_and_shorten(
@@ -737,77 +1109,165 @@ pub fn translate_and_shorten(
     let kind = classify_model(&model);
     let is_cjk = is_cjk_code(tgt_code);
     let hard_cap = (max_chars * 2).max(4);
-    let budgets: Vec<usize> = cues.iter().map(|(s, e, _)| cue_char_limit(*s, *e, max_chars, is_cjk)).collect();
-    let flat_sources: Vec<String> = cues.iter().map(|(_, _, t)| flatten_source(t)).collect();
-    let mut translated: Vec<String> = Vec::with_capacity(cues.len());
+
+    // Group cues that belong to the same sentence so mid-sentence timestamp cuts
+    // are translated together instead of as isolated sentence fragments.
+    let groups = group_into_sentences(cues, MAX_SENTENCE_GAP_SECS, MAX_GROUP_CUES);
+    let group_budgets: Vec<usize> = groups
+        .iter()
+        .map(|g| {
+            g.cues
+                .iter()
+                .map(|&(s, e, _)| cue_char_limit(s, e, max_chars, is_cjk))
+                .sum::<usize>()
+                .max(1)
+        })
+        .collect();
+    let mut translated_groups: Vec<String> = Vec::with_capacity(groups.len());
 
     match kind {
         ModelKind::Chat => {
-            eprintln!("Translating {} cues -> {tgt_name} with {model} (combined translate+shorten pass) ...", cues.len());
+            eprintln!(
+                "Translating {} sentence groups ({} cues) -> {tgt_name} with {model} (combined translate+shorten pass) ...",
+                groups.len(),
+                cues.len()
+            );
             let mut idx = 0;
-            while idx < cues.len() {
-                let end = (idx + BATCH_SIZE).min(cues.len());
-                let batch: Vec<(String, usize)> = (idx..end).map(|i| (flat_sources[i].clone(), budgets[i])).collect();
+            while idx < groups.len() {
+                let end = (idx + BATCH_SIZE).min(groups.len());
+                let batch: Vec<(String, usize)> = (idx..end)
+                    .map(|i| (groups[i].source.clone(), group_budgets[i]))
+                    .collect();
                 let ctx_start = idx.saturating_sub(CONTEXT_CUES);
                 let ctx: Vec<(String, String)> = (ctx_start..idx)
-                    .map(|i| (flat_sources[i].clone(), flatten_source(&translated[i])))
+                    .map(|i| {
+                        (
+                            groups[i].source.clone(),
+                            flatten_source(&translated_groups[i]),
+                        )
+                    })
                     .collect();
-                let parsed = translate_chat_batch(&mut client, &model, &batch, &ctx, tgt_name, !cfg.no_shorten)?;
+                let parsed = translate_chat_batch(
+                    &mut client,
+                    &model,
+                    &batch,
+                    &ctx,
+                    tgt_name,
+                    !cfg.no_shorten,
+                )?;
                 for (offset, maybe_text) in parsed.into_iter().enumerate() {
                     let i = idx + offset;
                     let text = match maybe_text {
-                        Some(t) => clean_output(&t, source_is_quoted(&flat_sources[i])),
+                        Some(t) => clean_output(&t, source_is_quoted(&groups[i].source)),
                         None => translate_chat_single(
                             &mut client,
                             &model,
-                            &flat_sources[i],
-                            budgets[i],
+                            &groups[i].source,
+                            group_budgets[i],
                             tgt_name,
                             !cfg.no_shorten,
                         )?,
                     };
-                    translated.push(text);
+                    translated_groups.push(text);
                 }
-                eprint!("\r  Translated {}/{}  ({})   ", translated.len(), cues.len(), crate::fmt_dur(t_trans.elapsed().as_secs_f64()));
+                eprint!(
+                    "\r  Translated {}/{} groups  ({})   ",
+                    translated_groups.len(),
+                    groups.len(),
+                    crate::fmt_dur(t_trans.elapsed().as_secs_f64())
+                );
                 let _ = std::io::stderr().flush();
                 idx = end;
             }
             let trans_secs = t_trans.elapsed().as_secs_f64();
-            eprintln!("\r  Translated {}/{} in {}       ", translated.len(), cues.len(), crate::fmt_dur(trans_secs));
+            eprintln!(
+                "\r  Translated {}/{} groups ({} cues) in {}       ",
+                translated_groups.len(),
+                groups.len(),
+                cues.len(),
+                crate::fmt_dur(trans_secs)
+            );
             steps.push(crate::TimedStep {
-                name: if cfg.no_shorten { "Translating" } else { "Translating + condensing" },
+                name: if cfg.no_shorten {
+                    "Translating"
+                } else {
+                    "Translating + condensing"
+                },
                 secs: trans_secs,
-                detail: format!("{model}, {} cues", cues.len()),
+                detail: format!("{model}, {} groups / {} cues", groups.len(), cues.len()),
             });
         }
         ModelKind::HyMt | ModelKind::PlamoTranslate => {
-            let mode = if kind == ModelKind::HyMt { "Hy-MT2" } else { "PLaMo-3 Translate" };
-            eprintln!("Translating {} cues -> {tgt_name} with {model} ({mode}, stage 1/2) ...", cues.len());
-            for i in 0..cues.len() {
+            let mode = if kind == ModelKind::HyMt {
+                "Hy-MT2"
+            } else {
+                "PLaMo-3 Translate"
+            };
+            eprintln!(
+                "Translating {} sentence groups ({} cues) -> {tgt_name} with {model} ({mode}, stage 1/2) ...",
+                groups.len(),
+                cues.len()
+            );
+            for i in 0..groups.len() {
                 let ctx_start = i.saturating_sub(CONTEXT_CUES);
                 let ctx: Vec<(String, String)> = (ctx_start..i)
-                    .map(|j| (flat_sources[j].clone(), flatten_source(&translated[j])))
+                    .map(|j| {
+                        (
+                            groups[j].source.clone(),
+                            flatten_source(&translated_groups[j]),
+                        )
+                    })
                     .collect();
                 let text = match kind {
-                    ModelKind::HyMt => translate_hymt_cue(&mut client, &model, &flat_sources[i], &ctx, tgt_name)?,
-                    ModelKind::PlamoTranslate => {
-                        translate_plamo_cue(&mut client, &model, &flat_sources[i], &ctx, src_code, tgt_code)?
+                    ModelKind::HyMt => {
+                        translate_hymt_cue(&mut client, &model, &groups[i].source, &ctx, tgt_name)?
                     }
+                    ModelKind::PlamoTranslate => translate_plamo_cue(
+                        &mut client,
+                        &model,
+                        &groups[i].source,
+                        &ctx,
+                        src_code,
+                        tgt_code,
+                    )?,
                     ModelKind::Chat => unreachable!(),
                 };
-                translated.push(text);
-                eprint!("\r  Translated {}/{}  ({})   ", i + 1, cues.len(), crate::fmt_dur(t_trans.elapsed().as_secs_f64()));
+                translated_groups.push(text);
+                eprint!(
+                    "\r  Translated {}/{} groups  ({})   ",
+                    i + 1,
+                    groups.len(),
+                    crate::fmt_dur(t_trans.elapsed().as_secs_f64())
+                );
                 let _ = std::io::stderr().flush();
             }
             let trans_secs = t_trans.elapsed().as_secs_f64();
-            eprintln!("\r  Translated {}/{} in {}       ", translated.len(), cues.len(), crate::fmt_dur(trans_secs));
+            eprintln!(
+                "\r  Translated {}/{} groups ({} cues) in {}       ",
+                translated_groups.len(),
+                groups.len(),
+                cues.len(),
+                crate::fmt_dur(trans_secs)
+            );
             steps.push(crate::TimedStep {
                 name: "Translating",
                 secs: trans_secs,
-                detail: format!("{model}, {} cues", cues.len()),
+                detail: format!("{model}, {} groups / {} cues", groups.len(), cues.len()),
             });
         }
     }
+
+    // Re-split translated sentence groups back onto timed cues.
+    let mut timed_cues: Vec<(f64, f64, String)> = Vec::with_capacity(cues.len());
+    for (group, text) in groups.iter().zip(translated_groups.iter()) {
+        timed_cues.extend(split_translated_group(text, group, max_chars));
+    }
+
+    let budgets: Vec<usize> = timed_cues
+        .iter()
+        .map(|(s, e, _)| cue_char_limit(*s, *e, max_chars, is_cjk))
+        .collect();
+    let mut translated: Vec<String> = timed_cues.iter().map(|(_, _, t)| t.clone()).collect();
 
     if cfg.no_shorten {
         steps.push(crate::TimedStep {
@@ -838,15 +1298,18 @@ pub fn translate_and_shorten(
                 eprintln!(
                     "Shortening {}/{} over-budget cues for movie reading speed with {sm} ...",
                     too_long.len(),
-                    cues.len()
+                    translated.len()
                 );
                 let mut shortened_count = 0usize;
                 for (pos, &i) in too_long.iter().enumerate() {
                     let orig_len = visible_chars(&translated[i]);
-                    let mut candidate = shorten_single_cue(&mut client, &sm, &translated[i], budgets[i], tgt_name)?;
+                    let mut candidate =
+                        shorten_single_cue(&mut client, &sm, &translated[i], budgets[i], tgt_name)?;
                     if visible_chars(&candidate) > hard_cap {
                         let tighter = budgets[i].saturating_sub(4).max(8);
-                        if let Ok(c2) = shorten_single_cue(&mut client, &sm, &candidate, tighter, tgt_name) {
+                        if let Ok(c2) =
+                            shorten_single_cue(&mut client, &sm, &candidate, tighter, tgt_name)
+                        {
                             if !c2.is_empty() && visible_chars(&c2) < visible_chars(&candidate) {
                                 candidate = c2;
                             }
@@ -856,21 +1319,34 @@ pub fn translate_and_shorten(
                         translated[i] = candidate;
                         shortened_count += 1;
                     }
-                    eprint!("\r  Shortened {}/{}  ({})   ", pos + 1, too_long.len(), crate::fmt_dur(t_short.elapsed().as_secs_f64()));
+                    eprint!(
+                        "\r  Shortened {}/{}  ({})   ",
+                        pos + 1,
+                        too_long.len(),
+                        crate::fmt_dur(t_short.elapsed().as_secs_f64())
+                    );
                     let _ = std::io::stderr().flush();
                 }
                 let short_secs = t_short.elapsed().as_secs_f64();
-                eprintln!("\r  Shortened {}/{} in {} ({shortened_count} updated)   ", too_long.len(), too_long.len(), crate::fmt_dur(short_secs));
+                eprintln!(
+                    "\r  Shortened {}/{} in {} ({shortened_count} updated)   ",
+                    too_long.len(),
+                    too_long.len(),
+                    crate::fmt_dur(short_secs)
+                );
                 steps.push(crate::TimedStep {
                     name: "Shortening",
                     secs: short_secs,
-                    detail: format!("{sm}, {shortened_count}/{} over-budget cues", too_long.len()),
+                    detail: format!(
+                        "{sm}, {shortened_count}/{} over-budget cues",
+                        too_long.len()
+                    ),
                 });
             } else {
                 eprintln!(
                     "subs-rs: note: {}/{} cues exceed reading-speed budget, but no chat model is available to shorten them (pass --shorten-model).",
                     too_long.len(),
-                    cues.len()
+                    translated.len()
                 );
                 steps.push(crate::TimedStep {
                     name: "Shortening",
@@ -882,7 +1358,7 @@ pub fn translate_and_shorten(
     }
 
     let t_wrap = Instant::now();
-    let wrapped: Vec<(f64, f64, String)> = cues
+    let wrapped: Vec<(f64, f64, String)> = timed_cues
         .iter()
         .zip(translated)
         .map(|((s, e, _), text)| (*s, *e, wrap_cue_text(&text, max_chars)))
@@ -935,19 +1411,43 @@ mod tests {
         assert_eq!(classify_model("qwen3.5-4b-q4_k_m"), ModelKind::Chat);
         assert_eq!(classify_model("gemma-4-e2b-it-q4_k_m"), ModelKind::Chat);
 
-        assert_eq!(resolve_model_name("plamo3-2b", &avail), "plamo-3-translate-2b-q4_k_m");
-        assert_eq!(resolve_model_name("plamo3-8b", &avail), "plamo-3-translate-8b-q4_k_m");
+        assert_eq!(
+            resolve_model_name("plamo3-2b", &avail),
+            "plamo-3-translate-2b-q4_k_m"
+        );
+        assert_eq!(
+            resolve_model_name("plamo3-8b", &avail),
+            "plamo-3-translate-8b-q4_k_m"
+        );
         assert_eq!(resolve_model_name("hy-mt2-7b", &avail), "hy-mt2-7b-q4_k_m");
-        assert_eq!(resolve_model_name("hy-mt2-1.8b-q4_k_m", &avail), "hy-mt2-1.8b-q4_k_m");
-        assert_eq!(auto_pick_translation_model("ja", Some("en"), &avail).unwrap(), "plamo-3-translate-8b-q4_k_m");
-        assert_eq!(auto_pick_shorten_model(&avail).unwrap(), "qwen3.5-4b-q4_k_m");
-        assert_eq!(normalize_base_url("http://127.0.0.1:9931"), "http://127.0.0.1:9931/v1");
-        assert_eq!(normalize_base_url("http://127.0.0.1:9931/v1/chat/completions"), "http://127.0.0.1:9931/v1");
+        assert_eq!(
+            resolve_model_name("hy-mt2-1.8b-q4_k_m", &avail),
+            "hy-mt2-1.8b-q4_k_m"
+        );
+        assert_eq!(
+            auto_pick_translation_model("ja", Some("en"), &avail).unwrap(),
+            "plamo-3-translate-8b-q4_k_m"
+        );
+        assert_eq!(
+            auto_pick_shorten_model(&avail).unwrap(),
+            "qwen3.5-4b-q4_k_m"
+        );
+        assert_eq!(
+            normalize_base_url("http://127.0.0.1:9931"),
+            "http://127.0.0.1:9931/v1"
+        );
+        assert_eq!(
+            normalize_base_url("http://127.0.0.1:9931/v1/chat/completions"),
+            "http://127.0.0.1:9931/v1"
+        );
     }
 
     #[test]
     fn clean_output_strips_thinking_and_added_quotes() {
-        assert_eq!(clean_output("<think>reasoning here</think>\n「こんにちは」", false), "こんにちは");
+        assert_eq!(
+            clean_output("<think>reasoning here</think>\n「こんにちは」", false),
+            "こんにちは"
+        );
         assert_eq!(clean_output("Translation: \"Hello\"", false), "Hello");
         assert_eq!(clean_output("「引用」", true), "「引用」");
     }
@@ -970,6 +1470,37 @@ mod tests {
         let lines: Vec<&str> = wrapped.lines().collect();
         assert_eq!(lines.len(), 2);
         assert!(lines.iter().all(|l| l.chars().count() <= 18), "{wrapped}");
-        assert!(!is_kinsoku_start(lines[1].chars().next().unwrap()), "{wrapped}");
+        assert!(
+            !is_no_line_start(lines[1].chars().next().unwrap()),
+            "{wrapped}"
+        );
+    }
+
+    #[test]
+    fn groups_and_splits_mid_sentence_cues() {
+        let cues = vec![
+            (0.0, 2.0, "I want to".to_string()),
+            (2.1, 4.5, "go to the store.".to_string()),
+            (5.0, 7.0, "See you later!".to_string()),
+        ];
+        let groups = group_into_sentences(&cues, MAX_SENTENCE_GAP_SECS, MAX_GROUP_CUES);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].source, "I want to go to the store.");
+        assert_eq!(groups[0].cues.len(), 2);
+        assert_eq!(groups[1].source, "See you later!");
+
+        let split = split_translated_group(
+            "私は今日、近所のスーパーへ買い物に行きたいと思っています。",
+            &SentenceGroup {
+                start: 0.0,
+                end: 9.0,
+                source: "I want to go to the neighborhood supermarket today.".to_string(),
+                cues: vec![(0.0, 4.5, 25), (4.6, 9.0, 26)],
+            },
+            14,
+        );
+        assert_eq!(split.len(), 2);
+        assert_eq!(split[0].0, 0.0);
+        assert_eq!(split[1].1, 9.0);
     }
 }
