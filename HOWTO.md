@@ -59,6 +59,7 @@ CUDA **is** active (that warning only fires on Ampere+ NVIDIA GPUs such as the R
   python3 -c 'import torch; print("cuda:", torch.cuda.is_available(), "| device:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu")'
   ```
 - **Force a device** with `scripts/diarize_rttm.sh`: pass `--device cuda` (fails instead of falling back to CPU) or `--device cpu`.
+- **Automatic VRAM handoff with `llama-swap` / `llm tui`:** Both `scripts/diarize_rttm.sh` (when using GPU) and `subs-rs` (on GPU) acquire a shared OS lock (`${SUBS_RS_GPU_LOCK:-$HOME/.cache/subs-rs/gpu-vram.lock}`) and automatically unload active local `llama-swap` models (`POST /api/models/unload`) before allocating CUDA memory. Use `--no-unload-llm` to opt out, `--pause-llm` in `subs-rs` to also pause `llama-swap` during Whisper, or `--unload-llm-after` to free VRAM immediately after `--to` finishes. See [docs/gpu_vram_coordination.md](./docs/gpu_vram_coordination.md) for `llama-swap` `ttl` and `llm tui` integration snippets.
 
 ## 1. Extract Matching 16 kHz Mono Audio
 
@@ -74,6 +75,7 @@ Use `scripts/diarize_rttm.sh` with either backend:
 
 - **`pyannote.audio` (GPU/CPU, requires `HF_TOKEN` for `pyannote/speaker-diarization-3.1`):**
   ```sh
+  HF_TOKEN=hf_xxx ./scripts/diarize_rttm.sh "movie.mp4" --audio-stream 0 --duration 10m --min-speakers 2 --max-speakers 10 -o movie_10m.rttm
   HF_TOKEN=hf_xxx ./scripts/diarize_rttm.sh "movie.mp4" --audio-stream 0 --min-speakers 2 --max-speakers 10
   ```
 - **`sherpa-onnx` (CPU-only, lightweight, zero Python):**

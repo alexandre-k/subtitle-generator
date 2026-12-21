@@ -1,0 +1,622 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Model Management &amp; VRAM Settings — subs-rs Studio</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#0E1015',
+        'on-canvas': '#F1F5F9',
+        'surface': '#161922',
+        'on-surface': '#E2E8F0',
+        'surface-elevated': '#1D212D',
+        'on-surface-elevated': '#F8FAFC',
+        'surface-muted': '#12151C',
+        'on-surface-muted': '#94A3B8',
+        'border': '#262B38',
+        'border-strong': '#363D4F',
+        'primary': '#4F46E5',
+        'on-primary': '#FFFFFF',
+        'indigo-accent': '#6366F1',
+        'cyan-accent': '#22D3EE',
+        'on-cyan-accent': '#08121A',
+        'success': '#10B981',
+        'on-success': '#041B11',
+        'success-surface': '#0D2B22',
+        'on-success-surface': '#34D399',
+        'warning': '#F59E0B',
+        'on-warning': '#1F1300',
+        'warning-surface': '#2D210A',
+        'on-warning-surface': '#FBBF24',
+        'error': '#DC2626',
+        'on-error': '#FFFFFF',
+        'error-surface': '#2D1215',
+        'on-error-surface': '#F87171',
+        'outline': '#64748B',
+        'outline-variant': '#262B38',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-md': ['15px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.02em', fontWeight: '500' }],
+        'mono-md': ['12px', { lineHeight: '18px', letterSpacing: '-0.01em', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0em', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    input[type="range"].studio-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      border-radius: 9999px;
+      background: #262B38;
+      outline: none;
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 9999px;
+      background: #22D3EE;
+      border: 2px solid #0E1015;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body class="bg-canvas text-on-canvas font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-[1024px] flex flex-col bg-canvas" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- TOP HEADER BAR (Shared App Shell) -->
+    <header class="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-gutter-md px-gutter-xl py-gutter-md bg-surface border-b border-border">
+      <!-- Left: Logo + Nav + Hardware Telemetry -->
+      <div class="flex flex-wrap items-center gap-gutter-lg">
+        <div class="flex items-center gap-gutter-sm">
+          <div class="flex items-center justify-center w-8 h-8 rounded bg-primary border border-indigo-accent text-on-primary">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">subtitles</span>
+          </div>
+          <div class="flex items-baseline gap-gutter-sm">
+            <span class="font-headline text-headline-lg text-on-canvas" data-design-text-token="headline-lg">subs-rs</span>
+            <span class="font-mono text-mono-sm text-on-surface-muted" data-design-text-token="mono-sm">v0.9.4</span>
+          </div>
+        </div>
+
+        <nav class="inline-flex p-0.5 rounded-sm bg-surface-muted border border-border" aria-label="Primary navigation">
+          <a href="../subs-rs-studio/SubsRsStudio.html" class="px-gutter-md py-gutter-xs rounded-xs text-on-surface-muted hover:text-on-surface font-label text-label-md transition-colors duration-state-change">
+            <span data-design-text-token="label-md">Workspace</span>
+          </a>
+          <a href="../model-management/ModelManagement.html" aria-current="page" class="px-gutter-md py-gutter-xs rounded-xs bg-surface-elevated text-on-surface-elevated border border-border-strong font-label text-label-md">
+            <span data-design-text-token="label-md">Models &amp; VRAM</span>
+          </a>
+        </nav>
+
+        <div class="hidden sm:block h-5 w-px bg-border" aria-hidden="true"></div>
+
+        <!-- GPU & LLM Server Status Pills -->
+        <div class="flex flex-wrap items-center gap-gutter-sm">
+          <div class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-surface-muted border border-border">
+            <span class="w-2 h-2 rounded-full bg-cyan-accent" aria-hidden="true"></span>
+            <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">CUDA · RTX 3050 Ti · VRAM Free</span>
+          </div>
+          <div class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-success-surface border border-border">
+            <span class="w-2 h-2 rounded-full bg-success" aria-hidden="true"></span>
+            <span class="font-mono text-mono-sm tabular-nums text-on-success-surface" data-design-text-token="mono-sm">llama-swap · Connected</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Secondary Export + Primary Generate CTA (Shell Parity) -->
+      <div class="flex items-center gap-gutter-sm">
+        <!-- COMPONENT: button-secondary -->
+        <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-surface-elevated text-on-surface-elevated border border-border-strong hover:bg-surface hover:border-outline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-accent transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">download</span>
+          <span class="font-label text-label-lg" data-design-text-token="label-lg">Export .srt</span>
+        </button>
+
+        <!-- COMPONENT: button-with-icon -->
+        <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary border border-indigo-accent hover:bg-indigo-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-accent transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">bolt</span>
+          <span class="font-label text-label-lg" data-design-text-token="label-lg">Generate Subtitles</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- MAIN CONTENT -->
+    <main class="flex-1 max-w-[1440px] w-full mx-auto p-gutter-xl flex flex-col gap-gutter-xl">
+
+      <!-- SECTION 1: VRAM BUDGET & HARDWARE ALLOCATION -->
+      <section class="flex flex-col gap-gutter-md" aria-label="VRAM Budget and Hardware Allocation">
+        <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div>
+            <h1 class="font-headline text-headline-lg text-on-canvas" data-design-text-token="headline-lg">VRAM &amp; Inference Settings</h1>
+            <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Configure GPU memory handoff between Whisper and llama-swap on NVIDIA GeForce RTX 3050 Ti Laptop GPU.</p>
+          </div>
+          <span class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-surface border border-border font-mono text-mono-sm tabular-nums text-cyan-accent" data-design-text-token="mono-sm">
+            4.00 GB Total GDDR6 · 2.15 GB Used · 1.85 GB Free
+          </span>
+        </div>
+
+        <!-- Stacked VRAM Allocation Bar Card -->
+        <!-- COMPONENT: card-elevated -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-surface border border-border p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[18px] text-cyan-accent" aria-hidden="true">memory</span>
+              <h2 class="font-title text-title-sm text-on-surface-elevated" data-design-text-token="title-sm">Live VRAM Allocation</h2>
+            </div>
+            <span class="font-mono text-mono-sm tabular-nums text-on-surface-muted" data-design-text-token="mono-sm">Active: hy-mt2-1.8b-q4_k_m (Whisper unloaded)</span>
+          </div>
+
+          <!-- Multi-segment bar -->
+          <div class="w-full h-3 rounded-full bg-surface-muted border border-border overflow-hidden flex">
+            <div class="h-full w-[34.5%] bg-primary border-r border-canvas" title="Model Weights: 1.38 GB"></div>
+            <div class="h-full w-[10.5%] bg-cyan-accent border-r border-canvas" title="KV Cache: 0.42 GB"></div>
+            <div class="h-full w-[8.75%] bg-warning border-r border-canvas" title="Display / CUDA Context: 0.35 GB"></div>
+          </div>
+
+          <!-- Legend -->
+          <div class="flex flex-wrap items-center gap-gutter-xl">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="w-2.5 h-2.5 rounded-xs bg-primary" aria-hidden="true"></span>
+              <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">Model Weights · 1.38 GB</span>
+            </div>
+            <div class="flex items-center gap-gutter-sm">
+              <span class="w-2.5 h-2.5 rounded-xs bg-cyan-accent" aria-hidden="true"></span>
+              <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">KV Cache (4096 ctx) · 0.42 GB</span>
+            </div>
+            <div class="flex items-center gap-gutter-sm">
+              <span class="w-2.5 h-2.5 rounded-xs bg-warning" aria-hidden="true"></span>
+              <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">CUDA / Display · 0.35 GB</span>
+            </div>
+            <div class="flex items-center gap-gutter-sm">
+              <span class="w-2.5 h-2.5 rounded-xs bg-surface-muted border border-border-strong" aria-hidden="true"></span>
+              <span class="font-mono text-mono-sm tabular-nums text-on-surface-muted" data-design-text-token="mono-sm">Available Headroom · 1.85 GB</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- 2-Column VRAM & Runtime Settings Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-gutter-lg items-stretch">
+          <!-- Left Card: Handoff & llama-swap Policy -->
+          <!-- COMPONENT: card-elevated -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-md bg-surface border border-border overflow-hidden flex flex-col">
+            <header class="flex items-center justify-between px-gutter-lg py-gutter-md border-b border-border">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-[18px] text-cyan-accent" aria-hidden="true">swap_horiz</span>
+                <h2 class="font-title text-title-sm text-on-surface-elevated" data-design-text-token="title-sm">Sequential VRAM Handoff &amp; llama-swap</h2>
+              </div>
+              <span class="font-mono text-mono-sm text-on-success-surface" data-design-text-token="mono-sm">127.0.0.1:8080</span>
+            </header>
+
+            <div class="p-gutter-lg flex flex-col gap-gutter-md flex-1">
+              <!-- Toggle 1: Unload Whisper before LLM -->
+              <!-- COMPONENT: toggle-description -->
+              <label data-component-id="toggle-description" data-component-type="toggle" data-component-variant="with-description" class="flex items-start justify-between gap-gutter-md cursor-pointer">
+                <div class="flex flex-col gap-0.5">
+                  <span class="font-body text-body-md text-on-surface-elevated" data-design-text-token="body-md">Unload Whisper before loading LLM</span>
+                  <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Frees 1.1 GB VRAM after Gap Rescue so 4 GB GPUs avoid OOM during translation.</span>
+                </div>
+                <button type="button" role="switch" aria-checked="true" class="relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-indigo-accent bg-primary p-0.5 transition-colors duration-state-change ease-state-change">
+                  <span class="pointer-events-none inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary transition-transform duration-state-change ease-state-change"></span>
+                </button>
+              </label>
+
+              <!-- Toggle 2: Auto-swap translation -> shorten -->
+              <label data-component-id="toggle-description" data-component-type="toggle" data-component-variant="with-description" class="flex items-start justify-between gap-gutter-md cursor-pointer">
+                <div class="flex flex-col gap-0.5">
+                  <span class="font-body text-body-md text-on-surface-elevated" data-design-text-token="body-md">Exclusive model residency (llama-swap)</span>
+                  <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Automatically swaps hy-mt2 out when qwen3.5 shortening begins.</span>
+                </div>
+                <button type="button" role="switch" aria-checked="true" class="relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-indigo-accent bg-primary p-0.5 transition-colors duration-state-change ease-state-change">
+                  <span class="pointer-events-none inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary transition-transform duration-state-change ease-state-change"></span>
+                </button>
+              </label>
+
+              <div class="grid grid-cols-2 gap-gutter-md pt-gutter-xs border-t border-border">
+                <div class="flex flex-col gap-gutter-xs">
+                  <label for="llama-endpoint" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">llama-swap Endpoint</label>
+                  <input id="llama-endpoint" type="text" value="http://127.0.0.1:8080/v1" class="w-full rounded-sm bg-surface-muted border border-border px-gutter-sm py-gutter-xs font-mono text-mono-sm text-on-surface focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+                </div>
+                <div class="flex flex-col gap-gutter-xs">
+                  <label for="idle-ttl" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Idle Unload Timeout (sec)</label>
+                  <input id="idle-ttl" type="number" value="120" class="w-full rounded-sm bg-surface-muted border border-border px-gutter-sm py-gutter-xs font-mono text-mono-sm tabular-nums text-on-surface focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Right Card: GPU Offload & Context Tuning -->
+          <!-- COMPONENT: card-elevated -->
+          <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-md bg-surface border border-border overflow-hidden flex flex-col">
+            <header class="flex items-center justify-between px-gutter-lg py-gutter-md border-b border-border">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-[18px] text-cyan-accent" aria-hidden="true">tune</span>
+                <h2 class="font-title text-title-sm text-on-surface-elevated" data-design-text-token="title-sm">GPU Offload &amp; KV Cache</h2>
+              </div>
+              <span class="font-mono text-mono-sm text-cyan-accent" data-design-text-token="mono-sm">CUDA 12.6</span>
+            </header>
+
+            <div class="p-gutter-lg flex flex-col gap-gutter-md flex-1">
+              <!-- GPU Layers Slider -->
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between">
+                  <label for="gpu-layers" class="font-label text-label-md text-on-surface" data-design-text-token="label-md">GPU Layer Offload (-ngl)</label>
+                  <span id="gpu-layers-val" class="font-mono text-mono-sm tabular-nums text-cyan-accent" data-design-text-token="mono-sm">36 / 36 layers (100% GPU)</span>
+                </div>
+                <input id="gpu-layers" type="range" min="0" max="36" step="1" value="36" class="studio-slider w-full">
+              </div>
+
+              <!-- Context Size & KV Cache Quantization -->
+              <div class="grid grid-cols-2 gap-gutter-md">
+                <div class="flex flex-col gap-gutter-xs">
+                  <label for="ctx-size" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Context Window (n_ctx)</label>
+                  <select id="ctx-size" class="w-full rounded-sm bg-surface-muted border border-border px-gutter-sm py-gutter-xs font-mono text-mono-sm text-on-surface focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+                    <option value="2048">2048 tokens (0.21 GB)</option>
+                    <option value="4096" selected>4096 tokens (0.42 GB)</option>
+                    <option value="8192">8192 tokens (0.84 GB)</option>
+                  </select>
+                </div>
+                <div class="flex flex-col gap-gutter-xs">
+                  <label for="kv-quant" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">KV Cache Quantization</label>
+                  <select id="kv-quant" class="w-full rounded-sm bg-surface-muted border border-border px-gutter-sm py-gutter-xs font-mono text-mono-sm text-on-surface focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+                    <option value="f16">f16 (Uncompressed)</option>
+                    <option value="q8_0" selected>q8_0 (Recommended)</option>
+                    <option value="q4_0">q4_0 (Low VRAM)</option>
+                  </select>
+                </div>
+              </div>
+
+              <!-- Flash Attention Toggle -->
+              <label data-component-id="toggle-label" data-component-type="toggle" data-component-variant="with-label" class="flex items-center justify-between gap-gutter-sm cursor-pointer pt-gutter-xs border-t border-border">
+                <span class="font-body text-body-md text-on-surface" data-design-text-token="body-md">Enable Flash Attention (-fa)</span>
+                <button type="button" role="switch" aria-checked="true" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-indigo-accent bg-primary p-0.5 transition-colors duration-state-change ease-state-change">
+                  <span class="pointer-events-none inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary transition-transform duration-state-change ease-state-change"></span>
+                </button>
+              </label>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- SECTION 2: LOCAL MODEL REGISTRY -->
+      <section class="rounded-md bg-surface border border-border flex flex-col overflow-hidden" aria-label="Local Model Registry">
+        <!-- Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-gutter-md px-gutter-lg py-gutter-md border-b border-border bg-surface">
+          <div class="flex flex-wrap items-center gap-gutter-md">
+            <h2 class="font-headline text-headline-md text-on-canvas" data-design-text-token="headline-md">Local Model Registry</h2>
+            <div class="inline-flex p-0.5 rounded-sm bg-surface-muted border border-border" role="tablist" aria-label="Filter models by engine">
+              <button type="button" role="tab" aria-selected="true" data-model-filter="all" class="px-gutter-md py-gutter-xs rounded-xs bg-surface-elevated text-on-surface-elevated border border-border-strong font-label text-label-md">
+                <span data-design-text-token="label-md">All (6)</span>
+              </button>
+              <button type="button" role="tab" aria-selected="false" data-model-filter="whisper" class="px-gutter-md py-gutter-xs rounded-xs text-on-surface-muted hover:text-on-surface font-label text-label-md">
+                <span data-design-text-token="label-md">Whisper (GGML)</span>
+              </button>
+              <button type="button" role="tab" aria-selected="false" data-model-filter="llm" class="px-gutter-md py-gutter-xs rounded-xs text-on-surface-muted hover:text-on-surface font-label text-label-md">
+                <span data-design-text-token="label-md">LLM (llama-swap)</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <span class="inline-flex items-center gap-1 px-gutter-sm py-gutter-xs rounded-full bg-surface-muted border border-border font-mono text-mono-sm tabular-nums text-on-surface-muted" data-design-text-token="mono-sm">
+              ~/.cache/subs-rs/models · 14.2 GB
+            </span>
+            <button type="button" class="inline-flex items-center gap-1 px-gutter-md py-gutter-xs rounded bg-surface-elevated text-on-surface-elevated border border-border-strong hover:border-outline font-label text-label-md">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">add</span>
+              <span data-design-text-token="label-md">Pull HuggingFace GGUF</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Model Table -->
+        <!-- COMPONENT: table-interactive -->
+        <div data-component-id="table-interactive" data-component-type="table" data-component-variant="interactive" class="w-full overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead class="bg-surface-muted border-b border-border">
+              <tr>
+                <th scope="col" class="px-gutter-lg py-gutter-sm text-on-surface-muted font-label text-label-md">
+                  <span data-design-text-token="label-md">Model Identifier</span>
+                </th>
+                <th scope="col" class="px-gutter-md py-gutter-sm text-on-surface-muted font-label text-label-md">
+                  <span data-design-text-token="label-md">Pipeline Role</span>
+                </th>
+                <th scope="col" class="px-gutter-md py-gutter-sm text-on-surface-muted font-label text-label-md">
+                  <span data-design-text-token="label-md">Quant</span>
+                </th>
+                <th scope="col" class="px-gutter-md py-gutter-sm text-on-surface-muted font-label text-label-md">
+                  <span data-design-text-token="label-md">Disk / Est. VRAM</span>
+                </th>
+                <th scope="col" class="px-gutter-md py-gutter-sm text-on-surface-muted font-label text-label-md">
+                  <span data-design-text-token="label-md">Status</span>
+                </th>
+                <th scope="col" class="px-gutter-lg py-gutter-sm text-right text-on-surface-muted font-label text-label-md">
+                  <span data-design-text-token="label-md">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody id="model-tbody" class="divide-y divide-border">
+              <!-- Model 1: Whisper Turbo -->
+              <tr data-engine="whisper" class="hover:bg-surface-elevated transition-colors duration-state-change">
+                <td class="px-gutter-lg py-gutter-md font-mono text-mono-md text-on-surface-elevated">
+                  <span data-design-text-token="mono-md">ggml-large-v3-turbo-q5_0.bin</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-body text-body-sm text-on-surface">
+                  <span data-design-text-token="body-sm">Transcription (Pass 1 &amp; 2)</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-mono text-mono-sm text-on-surface-muted">
+                  <span data-design-text-token="mono-sm">Q5_0</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-mono text-mono-sm tabular-nums text-on-surface">
+                  <span data-design-text-token="mono-sm">574 MB / 1.12 GB</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md">
+                  <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-surface-muted border border-border font-mono text-mono-sm text-on-surface" data-design-text-token="mono-sm">Ready (Unloaded)</span>
+                </td>
+                <td class="px-gutter-lg py-gutter-md text-right">
+                  <button type="button" class="px-gutter-sm py-gutter-xs rounded-sm bg-surface-elevated border border-border-strong font-label text-label-sm text-on-surface hover:border-outline">
+                    <span data-design-text-token="label-sm">Verify</span>
+                  </button>
+                </td>
+              </tr>
+
+              <!-- Model 2: hy-mt2 (Currently Active) -->
+              <tr data-engine="llm" class="bg-surface-elevated/60 hover:bg-surface-elevated transition-colors duration-state-change">
+                <td class="px-gutter-lg py-gutter-md font-mono text-mono-md text-cyan-accent">
+                  <span data-design-text-token="mono-md">hy-mt2-1.8b-q4_k_m</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-body text-body-sm text-on-surface">
+                  <span data-design-text-token="body-sm">Translation</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-mono text-mono-sm text-on-surface-muted">
+                  <span data-design-text-token="mono-sm">Q4_K_M</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-mono text-mono-sm tabular-nums text-on-surface">
+                  <span data-design-text-token="mono-sm">1.12 GB / 1.38 GB</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md">
+                  <span class="inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full bg-success-surface text-on-success-surface font-mono text-mono-sm" data-design-text-token="mono-sm">Active in VRAM</span>
+                </td>
+                <td class="px-gutter-lg py-gutter-md text-right">
+                  <button type="button" class="px-gutter-sm py-gutter-xs rounded-sm bg-surface-muted border border-border font-label text-label-sm text-on-surface hover:border-border-strong">
+                    <span data-design-text-token="label-sm">Unload</span>
+                  </button>
+                </td>
+              </tr>
+
+              <!-- Model 3: qwen3.5-4b -->
+              <tr data-engine="llm" class="hover:bg-surface-elevated transition-colors duration-state-change">
+                <td class="px-gutter-lg py-gutter-md font-mono text-mono-md text-on-surface-elevated">
+                  <span data-design-text-token="mono-md">qwen3.5-4b-q4_k_m</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-body text-body-sm text-on-surface">
+                  <span data-design-text-token="body-sm">Shortening &amp; Translation</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-mono text-mono-sm text-on-surface-muted">
+                  <span data-design-text-token="mono-sm">Q4_K_M</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-mono text-mono-sm tabular-nums text-on-surface">
+                  <span data-design-text-token="mono-sm">2.58 GB / 3.10 GB</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md">
+                  <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-surface-muted border border-border font-mono text-mono-sm text-on-surface" data-design-text-token="mono-sm">Ready (Swappable)</span>
+                </td>
+                <td class="px-gutter-lg py-gutter-md text-right">
+                  <button type="button" class="px-gutter-sm py-gutter-xs rounded-sm bg-surface-elevated border border-border-strong font-label text-label-sm text-on-surface hover:border-outline">
+                    <span data-design-text-token="label-sm">Load</span>
+                  </button>
+                </td>
+              </tr>
+
+              <!-- Model 4: gemma-4-e2b -->
+              <tr data-engine="llm" class="hover:bg-surface-elevated transition-colors duration-state-change">
+                <td class="px-gutter-lg py-gutter-md font-mono text-mono-md text-on-surface-elevated">
+                  <span data-design-text-token="mono-md">gemma-4-e2b-it-q4_k_m</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-body text-body-sm text-on-surface">
+                  <span data-design-text-token="body-sm">Translation &amp; Shortening</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-mono text-mono-sm text-on-surface-muted">
+                  <span data-design-text-token="mono-sm">Q4_K_M</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-mono text-mono-sm tabular-nums text-on-surface">
+                  <span data-design-text-token="mono-sm">1.64 GB / 2.05 GB</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md">
+                  <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-surface-muted border border-border font-mono text-mono-sm text-on-surface" data-design-text-token="mono-sm">Ready (Swappable)</span>
+                </td>
+                <td class="px-gutter-lg py-gutter-md text-right">
+                  <button type="button" class="px-gutter-sm py-gutter-xs rounded-sm bg-surface-elevated border border-border-strong font-label text-label-sm text-on-surface hover:border-outline">
+                    <span data-design-text-token="label-sm">Load</span>
+                  </button>
+                </td>
+              </tr>
+
+              <!-- Model 5: plamo3-8b (Exceeds 4GB VRAM -> Partial Offload) -->
+              <tr data-engine="llm" class="hover:bg-surface-elevated transition-colors duration-state-change">
+                <td class="px-gutter-lg py-gutter-md font-mono text-mono-md text-on-surface-elevated">
+                  <span data-design-text-token="mono-md">plamo3-8b</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-body text-body-sm text-on-surface">
+                  <span data-design-text-token="body-sm">Translation (High Accuracy)</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-mono text-mono-sm text-on-surface-muted">
+                  <span data-design-text-token="mono-sm">Q4_K_M</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-mono text-mono-sm tabular-nums text-on-surface">
+                  <span data-design-text-token="mono-sm">4.92 GB / 5.45 GB</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md">
+                  <span class="inline-flex items-center gap-1 px-gutter-sm py-0.5 rounded-full bg-warning-surface text-on-warning-surface font-mono text-mono-sm" data-design-text-token="mono-sm">Partial CPU Offload</span>
+                </td>
+                <td class="px-gutter-lg py-gutter-md text-right">
+                  <button type="button" class="px-gutter-sm py-gutter-xs rounded-sm bg-surface-elevated border border-border-strong font-label text-label-sm text-on-surface hover:border-outline">
+                    <span data-design-text-token="label-sm">Load</span>
+                  </button>
+                </td>
+              </tr>
+
+              <!-- Model 6: Whisper Large v3 (Not downloaded) -->
+              <tr data-engine="whisper" class="hover:bg-surface-elevated transition-colors duration-state-change">
+                <td class="px-gutter-lg py-gutter-md font-mono text-mono-md text-on-surface-muted">
+                  <span data-design-text-token="mono-md">ggml-large-v3-q5_0.bin</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-body text-body-sm text-on-surface-muted">
+                  <span data-design-text-token="body-sm">Transcription (Full)</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-mono text-mono-sm text-on-surface-muted">
+                  <span data-design-text-token="mono-sm">Q5_0</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md font-mono text-mono-sm tabular-nums text-on-surface-muted">
+                  <span data-design-text-token="mono-sm">1.08 GB / 1.85 GB</span>
+                </td>
+                <td class="px-gutter-md py-gutter-md">
+                  <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-surface-muted border border-border font-mono text-mono-sm text-on-surface-muted" data-design-text-token="mono-sm">Not Downloaded</span>
+                </td>
+                <td class="px-gutter-lg py-gutter-md text-right">
+                  <button type="button" class="px-gutter-sm py-gutter-xs rounded-sm bg-primary border border-indigo-accent font-label text-label-sm text-on-primary hover:bg-indigo-accent">
+                    <span data-design-text-token="label-sm">Download</span>
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      // Toggle switches
+      document.querySelectorAll('button[role="switch"]').forEach(function (sw) {
+        sw.addEventListener('click', function () {
+          var checked = sw.getAttribute('aria-checked') === 'true';
+          var next = !checked;
+          sw.setAttribute('aria-checked', String(next));
+          var thumb = sw.querySelector('span');
+          if (next) {
+            sw.classList.remove('border-border-strong', 'bg-surface-muted');
+            sw.classList.add('border-indigo-accent', 'bg-primary');
+            if (thumb) {
+              thumb.classList.remove('translate-x-0', 'bg-on-surface-muted');
+              thumb.classList.add('translate-x-4', 'bg-on-primary');
+            }
+          } else {
+            sw.classList.remove('border-indigo-accent', 'bg-primary');
+            sw.classList.add('border-border-strong', 'bg-surface-muted');
+            if (thumb) {
+              thumb.classList.remove('translate-x-4', 'bg-on-primary');
+              thumb.classList.add('translate-x-0', 'bg-on-surface-muted');
+            }
+          }
+        });
+      });
+
+      // GPU Layers slider
+      var gpuSlider = document.getElementById('gpu-layers');
+      var gpuVal = document.getElementById('gpu-layers-val');
+      if (gpuSlider && gpuVal) {
+        gpuSlider.addEventListener('input', function () {
+          var n = parseInt(gpuSlider.value, 10);
+          var pct = Math.round((n / 36) * 100);
+          gpuVal.textContent = n + ' / 36 layers (' + pct + '% GPU)';
+        });
+      }
+
+      // Model filter tabs
+      var filterTabs = document.querySelectorAll('[data-model-filter]');
+      var rows = document.querySelectorAll('#model-tbody tr');
+      filterTabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          var f = tab.getAttribute('data-model-filter');
+          filterTabs.forEach(function (t) {
+            var active = t === tab;
+            t.setAttribute('aria-selected', String(active));
+            if (active) {
+              t.classList.add('bg-surface-elevated', 'text-on-surface-elevated', 'border', 'border-border-strong');
+              t.classList.remove('text-on-surface-muted');
+            } else {
+              t.classList.remove('bg-surface-elevated', 'text-on-surface-elevated', 'border', 'border-border-strong');
+              t.classList.add('text-on-surface-muted');
+            }
+          });
+          rows.forEach(function (row) {
+            if (f === 'all' || row.getAttribute('data-engine') === f) row.removeAttribute('hidden');
+            else row.setAttribute('hidden', '');
+          });
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

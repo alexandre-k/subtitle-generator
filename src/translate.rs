@@ -868,6 +868,34 @@ fn split_translated_group(
     let spaceless = crate::no_space_script(&flat);
     let total_src_chars: usize = group.cues.iter().map(|(_, _, len)| *len).sum();
     let total_dur: f64 = group.cues.iter().map(|(s, e, _)| (e - s).max(0.1)).sum();
+    let min_frag = if spaceless { 4 } else { 8 };
+
+    // Avoid splitting a 2-cue group into a tiny orphan fragment (e.g. "ん。", "すか？")
+    // when one source cue is a tiny tail and the whole translation fits comfortably on 2 lines.
+    if k == 2 && total_chars + label_len <= max_chars * 2 && (group.end - group.start) <= 4.5 {
+        let min_src = group.cues.iter().map(|(_, _, len)| *len).min().unwrap_or(0);
+        let min_dur = group
+            .cues
+            .iter()
+            .map(|(s, e, _)| (e - s).max(0.0))
+            .fold(f64::INFINITY, f64::min);
+        if (total_src_chars > 0 && min_src * 6 < total_src_chars)
+            || min_dur < 0.85
+            || total_chars < k * min_frag
+        {
+            return vec![(
+                group.start,
+                group.end,
+                attach_speaker_label(label_ref, &flat),
+            )];
+        }
+    }
+
+    let min_piece = if total_chars >= k * min_frag {
+        min_frag
+    } else {
+        1
+    };
 
     let mut result = Vec::with_capacity(k);
     let mut start_idx = 0usize;
@@ -887,8 +915,9 @@ fn split_translated_group(
             cum_weight += weight;
             let ideal = ((total_chars as f64) * cum_weight).round() as usize;
             let remaining_cues = k - 1 - i;
-            let lo = (start_idx + 1).min(total_chars.saturating_sub(remaining_cues));
-            let hi = total_chars.saturating_sub(remaining_cues).max(lo);
+            let reserve = remaining_cues * min_piece;
+            let lo = (start_idx + min_piece).min(total_chars.saturating_sub(reserve));
+            let hi = total_chars.saturating_sub(reserve).max(lo);
             let target = ideal.clamp(lo, hi);
             best_split_index(&chars, target, lo, hi, spaceless)
         };
@@ -2021,6 +2050,23 @@ mod tests {
         };
         let kept = split_translated_group("もう行きましょう。", &short_g, 18);
         assert_eq!(kept.len(), 1);
+
+        // Orphan trailing source cue (67 chars vs 4 chars, 3.26s) stays merged instead of
+        // producing a 2-char Japanese fragment like "ん。".
+        let orphan_g = SentenceGroup {
+            start: 125.96,
+            end: 129.22,
+            source: "Et je n'ai même pas la force de souhaiter que les choses ne fussent pas."
+                .to_string(),
+            cues: vec![(125.96, 128.47, 67), (128.52, 129.22, 4)],
+            dialogue_turns: None,
+            speaker_label: None,
+        };
+        let merged =
+            split_translated_group("そんなことを望む力さえ私にはありません。", &orphan_g, 18);
+        assert_eq!(merged.len(), 1);
+        assert!((merged[0].0 - 125.96).abs() < 1e-6);
+        assert!((merged[0].1 - 129.22).abs() < 1e-6);
     }
 
     #[test]

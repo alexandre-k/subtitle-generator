@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>subs-rs Studio — GPU Subtitle Generator &amp; LLM Translator</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+
+    <!-- SHARED TOP HEADER BAR -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg class="icon icon-lg" viewBox="0 0 24 24">
+              <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+              <line x1="7" y1="13" x2="13" y2="13"></line>
+              <line x1="15" y1="13" x2="17" y2="13"></line>
+              <line x1="7" y1="16" x2="17" y2="16"></line>
+            </svg>
+          </div>
+          <span class="brand-title">subs-rs</span>
+          <span id="app-version" class="brand-version">v0.1.0</span>
+        </div>
+
+        <nav class="nav-tabs" aria-label="Primary navigation">
+          <button type="button" class="nav-tab" data-nav="workspace" aria-current="page">Workspace</button>
+          <button type="button" class="nav-tab" data-nav="models">Models &amp; VRAM</button>
+        </nav>
+
+        <div class="divider-v" aria-hidden="true"></div>
+
+        <div class="status-pills">
+          <div id="gpu-pill" class="pill">
+            <span id="gpu-dot" class="status-dot cyan" aria-hidden="true"></span>
+            <span id="gpu-pill-text">Probing GPU...</span>
+          </div>
+          <div id="llm-pill" class="pill">
+            <span id="llm-dot" class="status-dot" aria-hidden="true"></span>
+            <span id="llm-pill-text">llama-swap · Checking</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-open-export" type="button" class="btn">
+          <svg class="icon" viewBox="0 0 24 24">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Export .srt</span>
+        </button>
+
+        <button id="btn-cancel" type="button" class="btn btn-danger" hidden>
+          <svg class="icon" viewBox="0 0 24 24">
+            <rect x="6" y="6" width="12" height="12" rx="1"></rect>
+          </svg>
+          <span>Stop Job</span>
+        </button>
+
+        <button id="btn-generate" type="button" class="btn btn-primary">
+          <svg class="icon icon-lg" viewBox="0 0 24 24">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+          <span>Generate Subtitles</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- VIEW 1: WORKSPACE -->
+    <div id="view-workspace" class="workspace-grid">
+
+      <!-- LEFT CONFIGURATION SIDEBAR -->
+      <aside class="sidebar" aria-label="Pipeline Configuration">
+
+        <!-- CARD 1: Input Media -->
+        <article class="card">
+          <header class="card-header collapsible" data-collapse="media-body">
+            <div class="card-header-title">
+              <svg class="icon icon-lg cyan" viewBox="0 0 24 24">
+                <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+                <line x1="7" y1="4" x2="7" y2="20"></line>
+                <line x1="17" y1="4" x2="17" y2="20"></line>
+                <line x1="2" y1="12" x2="22" y2="12"></line>
+              </svg>
+              <h2 class="card-title">Input Media</h2>
+            </div>
+            <svg class="icon collapse-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </header>
+
+          <div id="media-body" class="card-body">
+            <div id="media-dropzone" class="dropzone" role="button" tabindex="0">
+              <div class="dropzone-main">
+                <svg class="icon cyan" viewBox="0 0 24 24">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <line x1="12" y1="18" x2="12" y2="12"></line>
+                  <polyline points="9 15 12 12 15 15"></polyline>
+                </svg>
+                <span id="dropzone-label">Drop video, audio, or .srt</span>
+              </div>
+              <div class="dropzone-sub">Click to choose · .mp4 · .mkv · .wav · .flac · .srt</div>
+              <input id="media-file-input" type="file" accept=".mp4,.mkv,.webm,.mov,.avi,.mp3,.wav,.flac,.m4a,.ogg,.srt" hidden>
+            </div>
+
+            <div id="loaded-file-chip" class="file-chip" hidden>
+              <div class="file-chip-info">
+                <svg class="icon icon-lg cyan" viewBox="0 0 24 24">
+                  <polygon points="23 7 16 12 23 17 23 7"></polygon>
+                  <rect x="1" y="5" width="15" height="14" rx="2"></rect>
+                </svg>
+                <div class="file-chip-text">
+                  <span id="loaded-file-name" class="file-chip-name"></span>
+                  <span id="loaded-file-meta" class="file-chip-meta"></span>
+                </div>
+              </div>
+              <button id="btn-remove-media" type="button" class="btn-icon" aria-label="Remove loaded media file">
+                <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+              </button>
+            </div>
+
+            <div id="audio-track-field" class="field" hidden>
+              <label for="audio-track" class="label">Audio Track</label>
+              <select id="audio-track" class="select mono"></select>
+            </div>
+
+            <div id="companion-box" hidden style="display:flex; flex-direction:column; gap:6px;">
+              <button id="btn-load-companions" type="button" class="btn btn-sm btn-ghost">Load companion .srt subtitles into preview</button>
+            </div>
+          </div>
+        </article>
+
+        <!-- CARD 2: Time Range -->
+        <article class="card">
+          <header class="card-header collapsible" data-collapse="timerange-body">
+            <div class="card-header-title">
+              <svg class="icon icon-lg cyan" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="10"></circle>
+                <polyline points="12 6 12 12 16 14"></polyline>
+              </svg>
+              <h2 class="card-title">Time Range</h2>
+            </div>
+            <svg class="icon collapse-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </header>
+
+          <div id="timerange-body" class="card-body">
+            <div class="seg-grid-2" role="group" aria-label="Time range mode">
+              <button type="button" class="seg-btn" data-range-mode="full" aria-pressed="true">Full Video</button>
+              <button type="button" class="seg-btn" data-range-mode="partial" aria-pressed="false">Partial Range</button>
+            </div>
+
+            <div id="partial-range-controls" hidden style="display:flex; flex-direction:column; gap:12px;">
+              <div class="field-row">
+                <span class="label">Presets</span>
+                <div style="display:flex; gap:4px;">
+                  <button type="button" class="preset-pill" data-range-preset="10m" aria-pressed="true">First 10m</button>
+                  <button type="button" class="preset-pill" data-range-preset="30m" aria-pressed="false">First 30m</button>
+                  <button type="button" class="preset-pill" data-range-preset="custom" aria-pressed="false">Custom</button>
+                </div>
+              </div>
+
+              <div class="grid-2">
+                <div class="field">
+                  <label for="range-start" class="label">Start</label>
+                  <input id="range-start" type="text" class="input mono tabular" value="00:00:00" placeholder="00:00:00">
+                </div>
+                <div class="field">
+                  <div class="field-row">
+                    <label for="range-limit" class="label" id="range-limit-label">Duration</label>
+                    <button id="btn-toggle-end-mode" type="button" class="btn-icon mono" style="width:auto; height:auto; font-size:11px; color:var(--color-cyan-accent); padding:0 2px;">switch to End</button>
+                  </div>
+                  <input id="range-limit" type="text" class="input mono tabular" value="10m" placeholder="10m or 00:10:00">
+                </div>
+              </div>
+
+              <div class="field">
+                <div class="timeline-bar">
+                  <div id="timeline-window" class="timeline-window" style="left:0%; width:10%;"></div>
+                </div>
+                <div class="timeline-labels">
+                  <span>00:00:00</span>
+                  <span id="timeline-active-label" class="cyan">Active: 00:00 – 10:00</span>
+                  <span id="timeline-total-label">--:--:--</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- CARD 3: Transcription (Whisper) -->
+        <article class="card">
+          <header class="card-header collapsible" data-collapse="whisper-body">
+            <div class="card-header-title">
+              <svg class="icon icon-lg cyan" viewBox="0 0 24 24">
+                <line x1="4" y1="10" x2="4" y2="14"></line>
+                <line x1="8" y1="6" x2="8" y2="18"></line>
+                <line x1="12" y1="3" x2="12" y2="21"></line>
+                <line x1="16" y1="7" x2="16" y2="17"></line>
+                <line x1="20" y1="10" x2="20" y2="14"></line>
+              </svg>
+              <h2 class="card-title">Transcription (Whisper)</h2>
+            </div>
+            <svg class="icon collapse-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </header>
+
+          <div id="whisper-body" class="card-body">
+            <div class="field">
+              <label for="spoken-lang" class="label">Spoken Language</label>
+              <select id="spoken-lang" class="select"></select>
+            </div>
+
+            <div class="field">
+              <label for="whisper-model" class="label">Whisper Model</label>
+              <select id="whisper-model" class="select mono"></select>
+            </div>
+
+            <div class="field-row">
+              <span class="label">Compute Device</span>
+              <div class="seg-grid-2" style="width:128px;" role="group" aria-label="Whisper device">
+                <button type="button" class="seg-btn mono cyan-active" data-device="gpu" aria-pressed="true">GPU</button>
+                <button type="button" class="seg-btn mono" data-device="cpu" aria-pressed="false">CPU</button>
+              </div>
+            </div>
+
+            <div>
+              <button type="button" class="drawer-trigger" data-collapse="whisper-advanced">
+                <span>Advanced</span>
+                <svg class="icon icon-sm collapse-chevron collapsed" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></svg>
+              </button>
+
+              <div id="whisper-advanced" class="drawer-body" hidden>
+                <label class="switch-row">
+                  <span class="switch-title">Normalize audio (dynaudnorm)</span>
+                  <button id="sw-normalize" type="button" class="switch" role="switch" aria-checked="false"></button>
+                </label>
+
+                <label class="switch-row">
+                  <span class="switch-title">Pass 2 gap rescue</span>
+                  <button id="sw-rescue" type="button" class="switch" role="switch" aria-checked="true"></button>
+                </label>
+
+                <label class="switch-row">
+                  <span class="switch-title">Whisper translate to English (--translate)</span>
+                  <button id="sw-whisper-translate" type="button" class="switch" role="switch" aria-checked="false"></button>
+                </label>
+
+                <div class="grid-3">
+                  <div class="field">
+                    <label for="beam-size" class="label">Beam size</label>
+                    <input id="beam-size" type="number" class="input mono tabular" min="1" max="10" value="1">
+                  </div>
+                  <div class="field">
+                    <label for="source-max-chars" class="label">Src chars</label>
+                    <input id="source-max-chars" type="number" class="input mono tabular" min="8" max="80" placeholder="auto">
+                  </div>
+                  <div class="field">
+                    <label for="max-lines" class="label">Max lines</label>
+                    <input id="max-lines" type="number" class="input mono tabular" min="1" max="4" value="2">
+                  </div>
+                </div>
+
+                <div class="grid-3">
+                  <div class="field">
+                    <label for="max-secs" class="label">Max secs</label>
+                    <input id="max-secs" type="number" step="0.1" class="input mono tabular" min="1" max="15" value="4.5">
+                  </div>
+                  <div class="field">
+                    <label for="cue-gap" class="label">Cue gap</label>
+                    <input id="cue-gap" type="number" step="0.05" class="input mono tabular" min="0" max="5" value="0.45">
+                  </div>
+                  <div class="field">
+                    <label for="turn-gap" class="label">Turn gap</label>
+                    <input id="turn-gap" type="number" step="0.05" class="input mono tabular" min="0" max="5" value="0.25">
+                  </div>
+                </div>
+
+                <div class="grid-3">
+                  <div class="field">
+                    <label for="min-gap" class="label">Min gap (s)</label>
+                    <input id="min-gap" type="number" step="0.5" class="input mono tabular" min="0" max="60" value="8.0">
+                  </div>
+                  <div class="field">
+                    <label for="no-speech-thold" class="label">No-speech</label>
+                    <input id="no-speech-thold" type="number" step="0.05" class="input mono tabular" min="0" max="1" value="0.80">
+                  </div>
+                  <div class="field">
+                    <label for="logprob-thold" class="label">Logprob</label>
+                    <input id="logprob-thold" type="number" step="0.1" class="input mono tabular" min="-5" max="0" value="-1.50">
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- CARD 4: Speaker Diarization -->
+        <article class="card">
+          <header class="card-header">
+            <div class="card-header-title" style="cursor:pointer;" data-collapse="diarize-body">
+              <svg class="icon icon-lg cyan" viewBox="0 0 24 24">
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"></path>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                <line x1="12" y1="19" x2="12" y2="22"></line>
+              </svg>
+              <h2 class="card-title">Speaker Diarization</h2>
+            </div>
+            <button id="sw-diarize" type="button" class="switch" role="switch" aria-checked="true" aria-label="Separate Speakers (RTTM)"></button>
+          </header>
+
+          <div id="diarize-body" class="card-body">
+            <div class="field-row">
+              <span class="switch-title">Separate Speakers (RTTM)</span>
+              <button id="btn-attach-rttm" type="button" class="btn btn-sm btn-ghost mono">Attach .rttm</button>
+            </div>
+
+            <div id="rttm-chip" class="file-chip" hidden>
+              <div class="file-chip-info">
+                <span id="rttm-name" class="file-chip-name"></span>
+              </div>
+              <button id="btn-clear-rttm" type="button" class="btn-icon" aria-label="Clear RTTM">
+                <svg class="icon icon-sm" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+              </button>
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label for="min-speakers" class="label">Min speakers</label>
+                <input id="min-speakers" type="number" class="input mono tabular" min="1" max="20" value="2">
+              </div>
+              <div class="field">
+                <label for="max-speakers" class="label">Max speakers</label>
+                <input id="max-speakers" type="number" class="input mono tabular" min="1" max="30" value="10">
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label for="diarize-backend" class="label">Backend</label>
+                <select id="diarize-backend" class="select mono">
+                  <option value="pyannote" selected>pyannote</option>
+                  <option value="sherpa-onnx">sherpa-onnx</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="diarize-device" class="label">Device</label>
+                <select id="diarize-device" class="select mono">
+                  <option value="auto" selected>auto</option>
+                  <option value="cuda">cuda</option>
+                  <option value="cpu">cpu</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="hf-token" class="label">HF_TOKEN (optional, for pyannote)</label>
+                <button id="btn-toggle-hf-token" type="button" class="btn-icon mono" style="width:auto; height:auto; font-size:11px; color:var(--color-cyan-accent); padding:0 2px;" aria-pressed="false">Show</button>
+              </div>
+              <input id="hf-token" type="password" class="input mono" placeholder="Uses env HF_TOKEN if blank" autocomplete="off">
+            </div>
+
+            <div class="field">
+              <span class="label">Dialogue Formatting</span>
+              <div class="grid-3">
+                <button type="button" class="seg-btn mono" data-speaker-style="dashes" aria-pressed="true" style="border:1px solid var(--color-indigo-accent);">Dashes (- )</button>
+                <button type="button" class="seg-btn mono" data-speaker-style="labels" aria-pressed="false" style="border:1px solid var(--color-border);">Tags ([S1])</button>
+                <button type="button" class="seg-btn mono" data-speaker-style="separate" aria-pressed="false" style="border:1px solid var(--color-border);">Separate</button>
+              </div>
+              <span class="cyan" style="font-size:12px;">Recommended: Dialogue dashes (- ) for films</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- CARD 5: Translation & Shortening -->
+        <article class="card">
+          <header class="card-header">
+            <div class="card-header-title" style="cursor:pointer;" data-collapse="translate-body">
+              <svg class="icon icon-lg cyan" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="2" y1="12" x2="22" y2="12"></line>
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+              </svg>
+              <h2 class="card-title">Translation &amp; Shortening</h2>
+            </div>
+            <button id="sw-translate" type="button" class="switch" role="switch" aria-checked="true" aria-label="Translate Subtitles"></button>
+          </header>
+
+          <div id="translate-body" class="card-body">
+            <div class="field">
+              <label for="target-lang" class="label">Target Language</label>
+              <select id="target-lang" class="select"></select>
+            </div>
+
+            <div class="field">
+              <label for="trans-model" class="label">Translation Model</label>
+              <select id="trans-model" class="select mono"></select>
+            </div>
+
+            <div class="field">
+              <label for="shorten-model" class="label">Shorten Model (for MT models)</label>
+              <select id="shorten-model" class="select mono"></select>
+            </div>
+
+            <div class="field">
+              <div class="field-row">
+                <label for="reading-speed" class="label">Movie Reading Speed</label>
+                <span id="reading-speed-val" class="mono cyan tabular" style="font-size:12px;">6.0 cps · 18 chars/line</span>
+              </div>
+              <input id="reading-speed" type="range" class="studio-slider" min="4.0" max="20.0" step="0.5" value="6.0">
+            </div>
+
+            <div class="field">
+              <label for="target-max-chars" class="label">Target chars/line override</label>
+              <input id="target-max-chars" type="number" class="input mono tabular" min="8" max="80" placeholder="auto (18 CJK / 36 other)">
+            </div>
+
+            <label class="switch-row top-bordered">
+              <span class="switch-title">Skip shortening (--no-shorten)</span>
+              <button id="sw-no-shorten" type="button" class="switch" role="switch" aria-checked="false"></button>
+            </label>
+          </div>
+        </article>
+
+      </aside>
+
+      <!-- RIGHT MAIN WORKSPACE -->
+      <main class="main-pane">
+
+        <!-- UPPER PANEL: Pipeline Progress & Timing Bar -->
+        <section class="pipeline-panel" aria-label="Pipeline Progress">
+          <div id="stepper-grid" class="stepper-grid">
+            <div class="step-card" data-step="audio_decode">
+              <div class="step-head"><span>1. Audio Decode</span><span class="step-icon"></span></div>
+              <span class="step-detail">—</span>
+            </div>
+            <div class="step-card" data-step="diarize">
+              <div class="step-head"><span>2. Diarize</span><span class="step-icon"></span></div>
+              <span class="step-detail">—</span>
+            </div>
+            <div class="step-card" data-step="whisper_pass1">
+              <div class="step-head"><span>3. Whisper Pass 1</span><span class="step-icon"></span></div>
+              <span class="step-detail">—</span>
+            </div>
+            <div class="step-card" data-step="gap_rescue">
+              <div class="step-head"><span>4. Gap Rescue</span><span class="step-icon"></span></div>
+              <span class="step-detail">—</span>
+            </div>
+            <div class="step-card" data-step="translate">
+              <div class="step-head"><span>5. Translate</span><span class="step-icon"></span></div>
+              <span class="step-detail">—</span>
+            </div>
+            <div class="step-card" data-step="shorten">
+              <div class="step-head"><span>6. Shorten</span><span class="step-icon"></span></div>
+              <span class="step-detail">—</span>
+            </div>
+          </div>
+
+          <div class="progress-track">
+            <div id="pipeline-progress-fill" class="progress-fill"></div>
+          </div>
+
+          <div class="pipeline-meta">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <svg class="icon cyan" viewBox="0 0 24 24">
+                <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+                <rect x="9" y="9" width="6" height="6"></rect>
+              </svg>
+              <span class="mono muted" style="font-size:12px;">VRAM Handoff:</span>
+              <span id="vram-handoff-label" class="mono" style="font-size:12px; color:var(--color-on-surface-elevated);">VRAM Free</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:12px;">
+              <button id="btn-toggle-logs" type="button" class="btn btn-sm btn-ghost mono">CLI Log</button>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <span class="label">Total Elapsed</span>
+                <span id="elapsed-timer" class="mono cyan tabular" style="font-size:12px; font-weight:500;">00:00.0</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="log-drawer-wrap" hidden>
+            <div id="cli-command-preview" class="cli-preview">subs-rs ...</div>
+            <div id="pipeline-log-box" class="log-drawer">Waiting to run...</div>
+          </div>
+        </section>
+
+        <!-- LOWER PANEL: Side-by-Side Subtitle Preview & Inspector -->
+        <section class="table-panel" aria-label="Subtitle Preview and Inspector">
+          <div class="table-toolbar">
+            <div class="seg-group" role="tablist" aria-label="Subtitle view mode">
+              <button type="button" role="tab" class="seg-btn" data-view-tab="both" aria-selected="true">Side-by-Side</button>
+              <button type="button" role="tab" class="seg-btn" data-view-tab="translated" aria-selected="false">Translated Only</button>
+              <button type="button" role="tab" class="seg-btn" data-view-tab="source" aria-selected="false">Source Only</button>
+            </div>
+
+            <div class="toolbar-group">
+              <div class="search-wrap">
+                <svg class="icon icon-sm search-icon" viewBox="0 0 24 24">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input id="cue-search" type="search" class="input" placeholder="Filter cues or timestamps...">
+              </div>
+
+              <span id="cue-count-pill" class="pill pill-sm">0 cues</span>
+
+              <button id="cue-warn-pill" type="button" class="pill pill-sm pill-warning pill-clickable" aria-pressed="false" hidden>
+                <svg class="icon icon-sm" viewBox="0 0 24 24">
+                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                  <line x1="12" y1="9" x2="12" y2="13"></line>
+                  <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                </svg>
+                <span id="cue-warn-text">0 cues &gt; 6.0 cps</span>
+              </button>
+
+              <button id="btn-load-srt" type="button" class="btn btn-sm btn-ghost">Load .srt</button>
+            </div>
+          </div>
+
+          <div class="table-scroll">
+            <table class="studio-table">
+              <thead>
+                <tr>
+                  <th style="width:56px;">Cue #</th>
+                  <th style="width:225px;">Timestamp Range</th>
+                  <th data-col="source">Source Subtitle</th>
+                  <th data-col="translated">Translated Subtitle</th>
+                  <th style="width:96px; text-align:right;">Speed</th>
+                </tr>
+              </thead>
+              <tbody id="cue-tbody"></tbody>
+            </table>
+            <div id="cue-empty-state" class="empty-state">
+              <svg class="icon icon-xl" viewBox="0 0 24 24">
+                <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+                <line x1="7" y1="13" x2="17" y2="13"></line>
+                <line x1="7" y1="16" x2="13" y2="16"></line>
+              </svg>
+              <div style="color:var(--color-on-surface-elevated); font-weight:500;">No subtitles loaded yet</div>
+              <div>Select a video, audio, or <span class="mono">.srt</span> file on the left, then click <strong>Generate Subtitles</strong> or <strong>Load .srt</strong>.</div>
+            </div>
+          </div>
+        </section>
+
+      </main>
+    </div>
+
+    <!-- VIEW 2: MODELS & VRAM -->
+    <main id="view-models" class="models-container" hidden>
+
+      <section style="display:flex; flex-direction:column; gap:16px;">
+        <div class="section-header">
+          <div>
+            <h1 class="page-title">VRAM &amp; Inference Settings</h1>
+            <p id="vram-gpu-subtitle" class="page-subtitle">Configure GPU memory handoff between Whisper and llama-swap.</p>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <span id="vram-summary-pill" class="pill cyan">—</span>
+            <button id="btn-refresh-telemetry" type="button" class="btn btn-sm">Refresh</button>
+          </div>
+        </div>
+
+        <!-- Live VRAM Allocation Bar Card -->
+        <article class="card">
+          <div class="card-body">
+            <div class="field-row">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <svg class="icon icon-lg cyan" viewBox="0 0 24 24">
+                  <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+                  <rect x="9" y="9" width="6" height="6"></rect>
+                </svg>
+                <h2 class="card-title">Live VRAM Allocation</h2>
+              </div>
+              <span id="vram-active-label" class="mono muted" style="font-size:12px;">Active: —</span>
+            </div>
+
+            <div class="vram-bar">
+              <div id="vram-seg-used" class="vram-seg-used" style="width:0%;"></div>
+            </div>
+
+            <div class="vram-legend">
+              <div class="legend-item">
+                <span class="legend-swatch" style="background:var(--color-primary);"></span>
+                <span id="vram-used-label">Used · —</span>
+              </div>
+              <div class="legend-item">
+                <span class="legend-swatch" style="background:var(--color-surface-muted); border:1px solid var(--color-border-strong);"></span>
+                <span id="vram-free-label" class="muted">Available Headroom · —</span>
+              </div>
+              <div class="legend-item">
+                <span class="legend-swatch" style="background:var(--color-cyan-accent);"></span>
+                <span id="vram-temp-label" class="muted">Temp / Util · —</span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- 2-Column VRAM & Runtime Grid -->
+        <div class="vram-settings-grid">
+          <!-- Left Card: Sequential VRAM Handoff & llama-swap -->
+          <article class="card">
+            <header class="card-header">
+              <div class="card-header-title">
+                <svg class="icon icon-lg cyan" viewBox="0 0 24 24">
+                  <polyline points="17 1 21 5 17 9"></polyline>
+                  <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
+                  <polyline points="7 23 3 19 7 15"></polyline>
+                  <path d="M21 13v2a4 4 0 0 1-4 4H3"></path>
+                </svg>
+                <h2 class="card-title">Sequential VRAM Handoff &amp; llama-swap</h2>
+              </div>
+              <span id="llm-host-badge" class="mono success-text" style="font-size:12px;">127.0.0.1:9931</span>
+            </header>
+
+            <div class="card-body">
+              <label class="switch-row align-start">
+                <div class="switch-text">
+                  <span class="switch-title lg">Unload LLM before Whisper on GPU</span>
+                  <span class="switch-desc">Default subs-rs policy (uncheck to pass <code>--no-unload-llm</code>).</span>
+                </div>
+                <button id="sw-auto-unload" type="button" class="switch" role="switch" aria-checked="true"></button>
+              </label>
+
+              <label class="switch-row align-start">
+                <div class="switch-text">
+                  <span class="switch-title lg">Pause llama-swap during Whisper (--pause-llm)</span>
+                  <span class="switch-desc">Blocks concurrent requests while Whisper runs; auto-resumes on exit.</span>
+                </div>
+                <button id="sw-pause-llm" type="button" class="switch" role="switch" aria-checked="false"></button>
+              </label>
+
+              <label class="switch-row align-start">
+                <div class="switch-text">
+                  <span class="switch-title lg">Unload LLM after translation (--unload-llm-after)</span>
+                  <span class="switch-desc">Frees GPU VRAM immediately after <code>--to</code> finishes.</span>
+                </div>
+                <button id="sw-unload-after" type="button" class="switch" role="switch" aria-checked="false"></button>
+              </label>
+
+              <div class="grid-2" style="padding-top:8px; border-top:1px solid var(--color-border);">
+                <div class="field">
+                  <label for="llm-url" class="label">llama-swap Endpoint</label>
+                  <input id="llm-url" type="text" class="input mono" value="http://127.0.0.1:9931/v1">
+                </div>
+                <div class="field">
+                  <label for="llm-key" class="label">API Key (optional)</label>
+                  <input id="llm-key" type="password" class="input mono" placeholder="Auto from ~/llm/api-key">
+                </div>
+              </div>
+
+              <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button id="btn-llm-unload" type="button" class="btn btn-sm">Unload All Models</button>
+                <button id="btn-llm-pause" type="button" class="btn btn-sm btn-ghost">Pause Server</button>
+                <button id="btn-llm-resume" type="button" class="btn btn-sm btn-ghost">Resume Server</button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Right Card: Runtime & Hardware Policy -->
+          <article class="card">
+            <header class="card-header">
+              <div class="card-header-title">
+                <svg class="icon icon-lg cyan" viewBox="0 0 24 24">
+                  <line x1="4" y1="21" x2="4" y2="14"></line>
+                  <line x1="4" y1="10" x2="4" y2="3"></line>
+                  <line x1="12" y1="21" x2="12" y2="12"></line>
+                  <line x1="12" y1="8" x2="12" y2="3"></line>
+                  <line x1="20" y1="21" x2="20" y2="16"></line>
+                  <line x1="20" y1="12" x2="20" y2="3"></line>
+                  <line x1="1" y1="14" x2="7" y2="14"></line>
+                  <line x1="9" y1="8" x2="15" y2="8"></line>
+                  <line x1="17" y1="16" x2="23" y2="16"></line>
+                </svg>
+                <h2 class="card-title">Runtime &amp; Thermal Policy</h2>
+              </div>
+              <span id="gpu-driver-badge" class="mono cyan" style="font-size:12px;">—</span>
+            </header>
+
+            <div class="card-body">
+              <div class="field">
+                <div class="field-row">
+                  <label for="whisper-threads" class="label">Whisper CPU Threads (-t)</label>
+                  <span id="whisper-threads-val" class="mono cyan tabular" style="font-size:12px;">4 threads (cool default on GPU)</span>
+                </div>
+                <input id="whisper-threads" type="range" class="studio-slider" min="1" max="16" step="1" value="4">
+              </div>
+
+              <div style="display:flex; flex-direction:column; gap:8px; padding-top:8px; border-top:1px solid var(--color-border);">
+                <div class="field-row">
+                  <span class="label">Advisory GPU Lock</span>
+                  <span id="gpu-lock-status" class="pill pill-sm">Checking...</span>
+                </div>
+                <div class="field">
+                  <span class="label">Lock File Path</span>
+                  <span id="gpu-lock-path" class="mono muted" style="font-size:11px; word-break:break-all;">—</span>
+                </div>
+                <div class="field">
+                  <span class="label">subs-rs CLI Binary</span>
+                  <span id="subs-bin-path" class="mono muted" style="font-size:11px; word-break:break-all;">—</span>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- SECTION 2: LOCAL MODEL REGISTRY -->
+      <section class="table-panel" aria-label="Local Model Registry">
+        <div class="table-toolbar">
+          <div class="toolbar-group">
+            <h2 class="card-title" style="font-size:15px;">Local Model Registry</h2>
+            <div class="seg-group" role="tablist" aria-label="Filter models">
+              <button type="button" role="tab" class="seg-btn" data-model-filter="all" aria-selected="true">All</button>
+              <button type="button" role="tab" class="seg-btn" data-model-filter="whisper" aria-selected="false">Whisper (GGML)</button>
+              <button type="button" role="tab" class="seg-btn" data-model-filter="llm" aria-selected="false">LLM (llama-swap)</button>
+            </div>
+          </div>
+
+          <div class="toolbar-group">
+            <span id="cache-dir-pill" class="pill pill-sm muted">~/.cache/whisper-cpp</span>
+            <button id="btn-refresh-models" type="button" class="btn btn-sm">Rescan</button>
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table class="studio-table">
+            <thead>
+              <tr>
+                <th>Model Identifier</th>
+                <th>Pipeline Role</th>
+                <th>Quant</th>
+                <th>Disk / Est. VRAM</th>
+                <th>Status</th>
+                <th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="model-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL: EXPORT & FORMAT OPTIONS -->
+  <div id="export-modal" class="modal-backdrop" hidden>
+    <div role="dialog" aria-modal="true" aria-labelledby="export-modal-title" class="modal-dialog">
+      <header class="modal-header">
+        <div style="display:flex; align-items:center; gap:12px;">
+          <div class="modal-icon-box" aria-hidden="true">
+            <svg class="icon icon-xl" viewBox="0 0 24 24">
+              <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path>
+              <polyline points="16 6 12 2 8 6"></polyline>
+              <line x1="12" y1="2" x2="12" y2="15"></line>
+            </svg>
+          </div>
+          <div>
+            <h2 id="export-modal-title" class="page-title">Export &amp; Format Options</h2>
+            <p id="export-modal-subtitle" class="mono muted" style="margin:2px 0 0; font-size:12px;">0 cues</p>
+          </div>
+        </div>
+        <button id="btn-close-export" type="button" class="btn-icon" aria-label="Close export modal">
+          <svg class="icon icon-lg" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </header>
+
+      <div class="modal-body">
+        <div class="field">
+          <span class="label">Container Format</span>
+          <div class="format-grid">
+            <button type="button" class="format-card" data-export-format="srt" aria-pressed="true">
+              <span class="fmt-ext">.srt</span>
+              <span>SubRip</span>
+            </button>
+            <button type="button" class="format-card" data-export-format="ass" aria-pressed="false">
+              <span class="fmt-ext">.ass</span>
+              <span>Styled SSA</span>
+            </button>
+            <button type="button" class="format-card" data-export-format="vtt" aria-pressed="false">
+              <span class="fmt-ext">.vtt</span>
+              <span>WebVTT</span>
+            </button>
+            <button type="button" class="format-card" data-export-format="txt" aria-pressed="false">
+              <span class="fmt-ext">.txt</span>
+              <span>Transcript</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="label">Language Tracks</span>
+          <div class="track-grid">
+            <button type="button" class="track-btn" data-export-track="translated" aria-pressed="false">Translated</button>
+            <button type="button" class="track-btn" data-export-track="bilingual" aria-pressed="true">Bilingual</button>
+            <button type="button" class="track-btn" data-export-track="source" aria-pressed="false">Source Only</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label for="export-encoding" class="label">Character Encoding</label>
+            <select id="export-encoding" class="select mono">
+              <option value="utf8" selected>UTF-8 (No BOM · Standard)</option>
+              <option value="utf8_bom">UTF-8 with BOM (Windows)</option>
+              <option value="shift_jis">Shift-JIS (Legacy JP)</option>
+            </select>
+          </div>
+          <div class="field">
+            <span class="label">Line Endings</span>
+            <div class="seg-grid-2">
+              <button type="button" class="seg-btn mono cyan-active" data-export-eol="lf" aria-pressed="true">LF (\n)</button>
+              <button type="button" class="seg-btn mono" data-export-eol="crlf" aria-pressed="false">CRLF (\r\n)</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toggle-group-box">
+          <label class="switch-row">
+            <span class="switch-title">Include speaker dialogue dashes (- )</span>
+            <button id="sw-export-dashes" type="button" class="switch" role="switch" aria-checked="true"></button>
+          </label>
+          <label class="switch-row top-bordered">
+            <span class="switch-title">Include reading-speed metadata comments</span>
+            <button id="sw-export-cps" type="button" class="switch" role="switch" aria-checked="false"></button>
+          </label>
+        </div>
+
+        <div class="field">
+          <label for="export-filename" class="label">Output Filename</label>
+          <input id="export-filename" type="text" class="input mono" value="subtitles.srt">
+        </div>
+
+        <div class="field">
+          <div class="field-row">
+            <span class="label">Output Preview</span>
+            <span id="export-preview-badge" class="mono cyan" style="font-size:12px;">SubRip (.srt) · UTF-8</span>
+          </div>
+          <pre id="export-preview" class="export-preview-box">No subtitles loaded yet.</pre>
+        </div>
+      </div>
+
+      <footer class="modal-footer">
+        <span id="export-size-label" class="mono muted tabular" style="font-size:12px;">0 cues · 0 B</span>
+        <div style="display:flex; gap:8px;">
+          <button id="btn-export-cancel" type="button" class="btn">Cancel</button>
+          <button id="btn-export-download" type="button" class="btn btn-ghost">Download</button>
+          <button id="btn-export-save" type="button" class="btn btn-primary">
+            <svg class="icon" viewBox="0 0 24 24">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Save Subtitle File</span>
+          </button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- MODAL: LOCAL FILE BROWSER -->
+  <div id="fs-modal" class="modal-backdrop" hidden>
+    <div role="dialog" aria-modal="true" aria-labelledby="fs-modal-title" class="modal-dialog">
+      <header class="modal-header">
+        <div>
+          <h2 id="fs-modal-title" class="page-title">Select Local File</h2>
+          <p id="fs-current-path" class="mono muted" style="margin:2px 0 0; font-size:12px; word-break:break-all;">—</p>
+        </div>
+        <button id="btn-close-fs" type="button" class="btn-icon" aria-label="Close file browser">
+          <svg class="icon icon-lg" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </header>
+      <div class="modal-body" style="gap:12px;">
+        <div class="field-row">
+          <div style="display:flex; gap:6px;">
+            <button id="btn-fs-up" type="button" class="btn btn-sm">Up</button>
+            <button id="btn-fs-workspace" type="button" class="btn btn-sm btn-ghost">Workspace</button>
+            <button id="btn-fs-home" type="button" class="btn btn-sm btn-ghost">Home</button>
+          </div>
+          <span id="fs-filter-badge" class="pill pill-sm muted">media</span>
+        </div>
+        <div id="fs-list" class="fs-list"></div>
+      </div>
+      <footer class="modal-footer">
+        <span class="muted" style="font-size:12px;">Click a folder to open or a file to select.</span>
+        <button id="btn-fs-cancel" type="button" class="btn btn-sm">Cancel</button>
+      </footer>
+    </div>
+  </div>
+
+  <!-- TOAST CONTAINER -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

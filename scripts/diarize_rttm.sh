@@ -27,6 +27,8 @@ Options:
   --min-speakers <N>        Optional minimum speaker hint (reduces music/SFX drift)
   --max-speakers <N>        Optional maximum speaker hint (reduces fragmentation)
   --device <MODE>           pyannote device: auto (default), cuda, mps, or cpu
+  --llm-url <URL>           Local llama-swap URL to unload before GPU diarization (default: $LLM_URL or http://127.0.0.1:${LLM_PORT:-9931})
+  --no-unload-llm           Skip unloading local llama-swap before GPU diarization
   --model-dir <DIR>         Model directory for sherpa-onnx backend
   --keep-wav                Keep the extracted temporary 16 kHz mono WAV
   -h, --help                Show this help and exit
@@ -128,8 +130,45 @@ BACKEND="pyannote"
 MIN_SPEAKERS=""
 MAX_SPEAKERS=""
 DEVICE="auto"
+LLM_URL_OPT="${LLM_URL:-http://127.0.0.1:${LLM_PORT:-9931}}"
+NO_UNLOAD_LLM=0
 MODEL_DIR=""
 KEEP_WAV=0
+
+unload_local_llama_swap() {
+  local raw_url="$1"
+  local root="${raw_url%/}"
+  root="${root%/chat/completions}"
+  root="${root%/v1}"
+  # Only touch local servers that share this machine's GPU.
+  if [[ ! "$root" =~ ^https?://(127\.0\.0\.1|localhost|\[::1\]|0\.0\.0\.0)(:[0-9]+)?(/.*)?$ ]]; then
+    return 0
+  fi
+  command -v curl >/dev/null 2>&1 || return 0
+
+  local running
+  running="$(curl -fsS --connect-timeout 1 --max-time 5 "${root}/running" 2>/dev/null || true)"
+  if [[ -z "$running" || "$running" == *'"running":[]'* || "$running" == *'"running": []'* ]]; then
+    return 0
+  fi
+
+  echo "==> Unloading local llama-swap model(s) before GPU diarization ..."
+  if ! curl -fsS --connect-timeout 1 --max-time 10 -X POST "${root}/api/models/unload" >/dev/null 2>&1; then
+    curl -fsS --connect-timeout 1 --max-time 10 "${root}/unload" >/dev/null 2>&1 || true
+  fi
+
+  local tries=0
+  while (( tries < 60 )); do
+    running="$(curl -fsS --connect-timeout 1 --max-time 5 "${root}/running" 2>/dev/null || true)"
+    if [[ -z "$running" || "$running" == *'"running":[]'* || "$running" == *'"running": []'* ]]; then
+      sleep 0.2
+      return 0
+    fi
+    sleep 0.15
+    tries=$((tries + 1))
+  done
+  echo "diarize_rttm.sh: warning: timed out waiting for llama-swap to release GPU VRAM" >&2
+}
 
 while (( $# > 0 )); do
   case "$1" in
@@ -172,6 +211,14 @@ while (( $# > 0 )); do
     --device)
       DEVICE="${2:?missing value for $1}"
       shift 2
+      ;;
+    --llm-url)
+      LLM_URL_OPT="${2:?missing value for $1}"
+      shift 2
+      ;;
+    --no-unload-llm)
+      NO_UNLOAD_LLM=1
+      shift
       ;;
     --model-dir)
       MODEL_DIR="${2:?missing value for $1}"
@@ -275,6 +322,20 @@ case "$BACKEND" in
     if [[ -z "${HF_TOKEN:-}" ]]; then
       echo "diarize_rttm.sh: HF_TOKEN must be set for pyannote/speaker-diarization-3.1" >&2
       exit 1
+    fi
+    if [[ "${DEVICE,,}" != "cpu" ]]; then
+      GPU_LOCK="${SUBS_RS_GPU_LOCK:-${HOME:-/tmp}/.cache/subs-rs/gpu-vram.lock}"
+      mkdir -p "$(dirname "$GPU_LOCK")" 2>/dev/null || true
+      if command -v flock >/dev/null 2>&1; then
+        exec 9>"$GPU_LOCK"
+        if ! flock -n 9; then
+          echo "==> Waiting for another GPU job to release $GPU_LOCK ..."
+          flock 9
+        fi
+      fi
+      if (( ! NO_UNLOAD_LLM )); then
+        unload_local_llama_swap "$LLM_URL_OPT"
+      fi
     fi
     echo "==> Running pyannote.audio diarization -> $OUT ..."
     DIAR_WAV="$WAV" \

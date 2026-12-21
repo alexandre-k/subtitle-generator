@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en"><head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>subs-rs Studio</title>
+  <title>subs-rs Studio — GPU Subtitle Generator &amp; LLM Translator</title>
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
   <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
 globalThis.tailwind = globalThis.tailwind || {};
@@ -10,122 +10,76 @@ globalThis.tailwind.config = {
   theme: {
     extend: {
       colors: {
-        'success': '#15803D',
-        'on-success': '#FFFFFF',
-        'warning': '#B45309',
-        'on-warning': '#FFFFFF',
-        'light-primary': '#903F00',
-        'light-on-primary': '#FFFFFF',
-        'light-primary-container': '#B45309',
-        'light-on-primary-container': '#FFF1EB',
-        'light-secondary': '#006A63',
-        'light-on-secondary': '#FFFFFF',
-        'light-secondary-container': '#99EFE5',
-        'light-on-secondary-container': '#006F67',
-        'light-tertiary': '#005998',
-        'light-on-tertiary': '#FFFFFF',
-        'light-tertiary-container': '#0072C0',
-        'light-on-tertiary-container': '#EEF3FF',
-        'light-error': '#BA1A1A',
-        'light-on-error': '#FFFFFF',
-        'light-error-container': '#FFDAD6',
-        'light-on-error-container': '#93000A',
-        'light-background': '#FBF9F6',
-        'light-on-background': '#1B1C1A',
-        'light-surface': '#FBF9F6',
-        'light-surface-dim': '#DBDAD7',
-        'light-surface-bright': '#FBF9F6',
-        'light-surface-container-lowest': '#FFFFFF',
-        'light-surface-container-low': '#F5F3F0',
-        'light-surface-container': '#EFEEEB',
-        'light-surface-container-high': '#EAE8E5',
-        'light-surface-container-highest': '#E4E2DF',
-        'light-on-surface': '#1B1C1A',
-        'light-surface-variant': '#FADDCE',
-        'light-on-surface-variant': '#564338',
-        'light-outline': '#897267',
-        'light-outline-variant': '#DDC1B3',
-        'light-inverse-surface': '#30312F',
-        'light-inverse-on-surface': '#F2F0ED',
-        'light-inverse-primary': '#FFB68E',
-        'dark-primary': '#FFB68E',
-        'dark-on-primary': '#532200',
-        'dark-primary-container': '#B45309',
-        'dark-on-primary-container': '#FFF1EB',
-        'dark-secondary': '#80D5CB',
-        'dark-on-secondary': '#003733',
-        'dark-secondary-container': '#007068',
-        'dark-on-secondary-container': '#9AF0E5',
-        'dark-tertiary': '#9FCAFF',
-        'dark-on-tertiary': '#003259',
-        'dark-tertiary-container': '#0072C0',
-        'dark-on-tertiary-container': '#EEF3FF',
-        'dark-error': '#FFB4AB',
-        'dark-on-error': '#690005',
-        'dark-error-container': '#93000A',
-        'dark-on-error-container': '#FFDAD6',
-        'dark-background': '#131412',
-        'dark-on-background': '#E4E2DF',
-        'dark-surface': '#131412',
-        'dark-surface-dim': '#131412',
-        'dark-surface-bright': '#393938',
-        'dark-surface-container-lowest': '#0E0E0D',
-        'dark-surface-container-low': '#1B1C1A',
-        'dark-surface-container': '#1F201E',
-        'dark-surface-container-high': '#2A2A28',
-        'dark-surface-container-highest': '#343533',
-        'dark-on-surface': '#E4E2DF',
-        'dark-surface-variant': '#564338',
-        'dark-on-surface-variant': '#DDC1B3',
-        'dark-outline': '#A48C7F',
-        'dark-outline-variant': '#564338',
-        'dark-inverse-surface': '#E4E2DF',
-        'dark-inverse-on-surface': '#30312F',
-        'dark-inverse-primary': '#9B4500',
+        'canvas': '#0E1015',
+        'on-canvas': '#F1F5F9',
+        'surface': '#161922',
+        'on-surface': '#E2E8F0',
+        'surface-elevated': '#1D212D',
+        'on-surface-elevated': '#F8FAFC',
+        'surface-muted': '#12151C',
+        'on-surface-muted': '#94A3B8',
+        'border': '#262B38',
+        'border-strong': '#363D4F',
+        'primary': '#4F46E5',
+        'on-primary': '#FFFFFF',
+        'indigo-accent': '#6366F1',
+        'cyan-accent': '#22D3EE',
+        'on-cyan-accent': '#08121A',
+        'success': '#10B981',
+        'on-success': '#041B11',
+        'success-surface': '#0D2B22',
+        'on-success-surface': '#34D399',
+        'warning': '#F59E0B',
+        'on-warning': '#1F1300',
+        'warning-surface': '#2D210A',
+        'on-warning-surface': '#FBBF24',
+        'error': '#DC2626',
+        'on-error': '#FFFFFF',
+        'error-surface': '#2D1215',
+        'on-error-surface': '#F87171',
+        'outline': '#64748B',
+        'outline-variant': '#262B38',
       },
       borderRadius: {
-        'sm': '4px',
+        'xs': '4px',
+        'sm': '6px',
         'DEFAULT': '8px',
-        'md': '12px',
-        'lg': '16px',
-        'xl': '24px',
+        'md': '10px',
+        'lg': '12px',
         'full': '9999px',
       },
       spacing: {
         'gutter-xs': '4px',
         'gutter-sm': '8px',
-        'gutter-md': '16px',
-        'gutter-lg': '24px',
-        'gutter-xl': '32px',
-        'section': '48px',
-        'page-margin': '24px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
       },
       fontFamily: {
-        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
-        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
-        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
-        'body': ['"Instrument Sans"', 'sans-serif'],
-        'label': ['"Instrument Sans"', 'sans-serif'],
-        'mono': ['"Spline Sans Mono"', 'monospace'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
       },
       fontSize: {
-        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
-        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
-        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '700' }],
-        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.1px', fontWeight: '600' }],
-        'title-md': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
-        'body-md': ['14px', { lineHeight: '21px', letterSpacing: '0px', fontWeight: '400' }],
-        'body-sm': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
-        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
-        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
-        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.3px', fontWeight: '500' }],
-        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
-        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-md': ['15px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.02em', fontWeight: '500' }],
+        'mono-md': ['12px', { lineHeight: '18px', letterSpacing: '-0.01em', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0em', fontWeight: '400' }],
       },
       transitionDuration: {
         'state-change': '100ms',
-        'surface-enter': '220ms',
-        'surface-exit': '150ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
       },
       transitionDelay: {
         'state-change': '0ms',
@@ -142,9 +96,8 @@ globalThis.tailwind.config = {
 };
 if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 </script>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@600;700&amp;display=swap" rel="stylesheet">
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
-  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
   <style>
     .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
@@ -159,628 +112,777 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
       vertical-align: middle;
     }
     [hidden] { display: none !important; }
+    /* Custom subtle range slider styling */
+    input[type="range"].studio-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 4px;
+      border-radius: 9999px;
+      background: #262B38;
+      outline: none;
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 9999px;
+      background: #22D3EE;
+      border: 2px solid #0E1015;
+      cursor: pointer;
+    }
   </style>
 </head>
-<body class="bg-light-surface text-light-on-surface font-body antialiased selection:bg-light-surface-variant selection:text-light-on-surface">
-  <div class="min-h-[1024px] flex flex-col" data-stitch-vh="min-h-[1024px]===min-h-screen">
+<body class="bg-canvas text-on-canvas font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-[1024px] flex flex-col bg-canvas" data-stitch-vh="min-h-[1024px]===min-h-screen">
 
-    <!-- Desktop App Top Bar -->
-    <header class="sticky top-0 z-20 bg-light-surface-container-low border-b border-light-outline-variant px-gutter-lg py-3 flex items-center justify-between gap-gutter-md">
-      <div class="flex items-center gap-gutter-md">
-        <div class="w-8 h-8 rounded bg-light-primary text-light-on-primary flex items-center justify-center shrink-0">
-          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">subtitles</span>
+    <!-- 1. TOP HEADER BAR -->
+    <header class="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-gutter-md px-gutter-xl py-gutter-md bg-surface border-b border-border">
+      <!-- Left: Logo + Hardware Telemetry -->
+      <div class="flex flex-wrap items-center gap-gutter-lg">
+        <div class="flex items-center gap-gutter-sm">
+          <div class="flex items-center justify-center w-8 h-8 rounded bg-primary border border-indigo-accent text-on-primary">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">subtitles</span>
+          </div>
+          <div class="flex items-baseline gap-gutter-sm">
+            <span class="font-headline text-headline-lg text-on-canvas" data-design-text-token="headline-lg">subs-rs</span>
+            <span class="font-mono text-mono-sm text-on-surface-muted" data-design-text-token="mono-sm">v0.9.4</span>
+          </div>
         </div>
-        <div class="flex items-baseline gap-gutter-sm">
-          <h1 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">subs-rs</h1>
-          <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Whisper + LLM subtitle generator</span>
+
+        <nav class="inline-flex p-0.5 rounded-sm bg-surface-muted border border-border" aria-label="Primary navigation">
+          <a href="../subs-rs-studio/SubsRsStudio.html" aria-current="page" class="px-gutter-md py-gutter-xs rounded-xs bg-surface-elevated text-on-surface-elevated border border-border-strong font-label text-label-md">
+            <span data-design-text-token="label-md">Workspace</span>
+          </a>
+          <a href="../model-management/ModelManagement.html" class="px-gutter-md py-gutter-xs rounded-xs text-on-surface-muted hover:text-on-surface font-label text-label-md transition-colors duration-state-change">
+            <span data-design-text-token="label-md">Models &amp; VRAM</span>
+          </a>
+        </nav>
+
+        <div class="hidden sm:block h-5 w-px bg-border" aria-hidden="true"></div>
+
+        <!-- GPU & LLM Server Status Pills -->
+        <div class="flex flex-wrap items-center gap-gutter-sm">
+          <div class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-surface-muted border border-border">
+            <span class="w-2 h-2 rounded-full bg-cyan-accent" aria-hidden="true"></span>
+            <span class="font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">CUDA · RTX 3050 Ti · VRAM Free</span>
+          </div>
+          <div class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-success-surface border border-border">
+            <span class="w-2 h-2 rounded-full bg-success" aria-hidden="true"></span>
+            <span class="font-mono text-mono-sm tabular-nums text-on-success-surface" data-design-text-token="mono-sm">llama-swap · Connected</span>
+          </div>
         </div>
       </div>
 
+      <!-- Right: Secondary Export + Primary Generate CTA -->
       <div class="flex items-center gap-gutter-sm">
-        <!-- Hardware Status Pill -->
-        <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-light-secondary-container text-light-on-secondary-container">
-          <span class="material-symbols-outlined text-[15px]" aria-hidden="true">memory</span>
-          <span id="hw-badge-text" data-design-text-token="label-sm" class="font-label text-label-sm">CUDA GPU • large-v3-turbo-q5_0</span>
-        </div>
+        <!-- COMPONENT: button-secondary -->
+        <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-surface-elevated text-on-surface-elevated border border-border-strong hover:bg-surface hover:border-outline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-accent transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">download</span>
+          <span class="font-label text-label-lg" data-design-text-token="label-lg">Export .srt</span>
+        </button>
 
-        <!-- Stage Preview Switcher -->
-        <div class="inline-flex items-center rounded bg-light-surface-container border border-light-outline-variant p-0.5" role="group" aria-label="Job state preview">
-          <button type="button" data-stage-btn="ready" class="px-2.5 py-1 rounded-sm font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change">
-            <span data-design-text-token="label-sm">Setup</span>
-          </button>
-          <button type="button" data-stage-btn="running" class="px-2.5 py-1 rounded-sm font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change">
-            <span data-design-text-token="label-sm">Running</span>
-          </button>
-          <button type="button" data-stage-btn="done" class="px-2.5 py-1 rounded-sm font-label text-label-sm bg-light-surface-container-lowest text-light-on-surface transition-colors duration-state-change">
-            <span data-design-text-token="label-sm">Completed</span>
-          </button>
-        </div>
+        <!-- COMPONENT: button-with-icon -->
+        <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary border border-indigo-accent hover:bg-indigo-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-accent transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">bolt</span>
+          <span class="font-label text-label-lg" data-design-text-token="label-lg">Generate Subtitles</span>
+        </button>
       </div>
     </header>
 
-    <!-- Main Two-Column Desktop Workbench -->
-    <main class="flex-1 grid grid-cols-1 lg:grid-cols-[420px_1fr] items-start">
+    <!-- MAIN 3-ZONE BODY -->
+    <div class="flex-1 grid grid-cols-1 lg:grid-cols-[380px_minmax(0,1fr)] gap-gutter-lg p-gutter-lg items-start">
 
-      <!-- Left Inspector Rail: Source, Essential Options, Advanced Drawer, Progress -->
-      <aside class="bg-light-surface-container-low border-b lg:border-b-0 lg:border-r border-light-outline-variant p-gutter-lg flex flex-col gap-gutter-lg lg:min-h-[1024px]" data-stitch-vh="lg:min-h-[1024px]===lg:min-h-screen">
+      <!-- 2. LEFT CONFIGURATION SIDEBAR -->
+      <aside class="flex flex-col gap-gutter-md" aria-label="Pipeline Configuration">
 
-        <!-- Media Input Card -->
-        <section class="flex flex-col gap-gutter-sm">
-          <div class="flex items-center justify-between gap-gutter-sm">
-            <h2 data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant uppercase">Input media</h2>
-            <button id="swap-input-btn" type="button" class="font-label text-label-sm text-light-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary rounded-sm">
-              <span data-design-text-token="label-sm">Switch to .srt file</span>
-            </button>
-          </div>
-
-          <!-- COMPONENT: card-interactive-2 -->
-          <div id="media-dropzone" role="button" tabindex="0" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="w-full rounded-md bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex items-start gap-gutter-md hover:border-light-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change ease-state-change cursor-pointer">
-            <div class="w-10 h-10 rounded bg-light-surface-variant text-light-on-surface-variant flex items-center justify-center shrink-0">
-              <span id="media-icon" class="material-symbols-outlined text-[20px]" aria-hidden="true">movie</span>
+        <!-- CARD 1: Input Media -->
+        <!-- COMPONENT: card-elevated -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-surface border border-border overflow-hidden">
+          <header class="flex items-center justify-between px-gutter-lg py-gutter-md border-b border-border cursor-pointer select-none" data-collapse-trigger="media-body">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[18px] text-cyan-accent" aria-hidden="true">movie</span>
+              <h2 class="font-title text-title-sm text-on-surface-elevated" data-design-text-token="title-sm">Input Media</h2>
             </div>
-            <div class="min-w-0 flex-1 flex flex-col gap-gutter-xs">
-              <div class="flex items-center justify-between gap-gutter-sm">
-                <h3 id="media-filename" data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface break-all">midnight_train_4k.mkv</h3>
+            <span class="material-symbols-outlined text-[18px] text-on-surface-muted transition-transform duration-state-change" data-collapse-icon aria-hidden="true">expand_more</span>
+          </header>
+
+          <div id="media-body" class="p-gutter-lg flex flex-col gap-gutter-md">
+            <!-- Dropzone -->
+            <div class="rounded bg-surface-muted border border-dashed border-border-strong hover:border-indigo-accent px-gutter-md py-gutter-md text-center cursor-pointer transition-colors duration-state-change">
+              <div class="flex items-center justify-center gap-gutter-sm text-on-surface-muted">
+                <span class="material-symbols-outlined text-[18px] text-cyan-accent" aria-hidden="true">upload_file</span>
+                <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Drop video, audio, or .srt</span>
               </div>
-              <p id="media-meta" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">48.2 min • 16 kHz mono decode • 2.4 GB</p>
+              <p class="font-mono text-mono-sm text-on-surface-muted mt-gutter-xs" data-design-text-token="mono-sm">.mp4 · .mkv · .wav · .flac · .srt</p>
+            </div>
+
+            <!-- Loaded File Chip -->
+            <div class="flex items-center justify-between gap-gutter-sm p-gutter-sm rounded bg-surface-elevated border border-border">
+              <div class="flex items-center gap-gutter-sm min-w-0">
+                <span class="material-symbols-outlined text-[18px] text-cyan-accent shrink-0" aria-hidden="true">videocam</span>
+                <div class="flex flex-col min-w-0">
+                  <span class="font-mono text-mono-md text-on-surface-elevated truncate" data-design-text-token="mono-md">The.Miser.1980.1080p.mp4</span>
+                  <span class="font-mono text-mono-sm tabular-nums text-on-surface-muted" data-design-text-token="mono-sm">2h 01m · Audio Track 0</span>
+                </div>
+              </div>
+              <!-- COMPONENT: button-icon -->
+              <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Remove loaded media file" class="inline-flex items-center justify-center w-7 h-7 shrink-0 rounded-sm text-on-surface-muted hover:text-on-surface-elevated hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-accent transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">close</span>
+              </button>
+            </div>
+
+            <!-- Audio Track Dropdown -->
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="audio-track" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Audio Track</label>
+              <select id="audio-track" class="w-full rounded-sm bg-surface-muted border border-border text-on-surface font-mono text-mono-sm py-gutter-xs px-gutter-sm focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+                <option value="0" selected>Track 0 · French (AAC 2.0 · 48 kHz)</option>
+                <option value="1">Track 1 · Commentary (AAC 2.0)</option>
+              </select>
             </div>
           </div>
-        </section>
+        </article>
 
-        <!-- Essential Controls -->
-        <section class="flex flex-col gap-gutter-md">
-          <h2 data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant uppercase">Subtitle settings</h2>
+        <!-- CARD 2: Time Range -->
+        <!-- COMPONENT: card-elevated -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-surface border border-border overflow-hidden">
+          <header class="flex items-center justify-between px-gutter-lg py-gutter-md border-b border-border cursor-pointer select-none" data-collapse-trigger="timerange-body">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[18px] text-cyan-accent" aria-hidden="true">schedule</span>
+              <h2 class="font-title text-title-sm text-on-surface-elevated" data-design-text-token="title-sm">Time Range</h2>
+            </div>
+            <span class="material-symbols-outlined text-[18px] text-on-surface-muted transition-transform duration-state-change" data-collapse-icon aria-hidden="true">expand_more</span>
+          </header>
 
-          <div class="grid grid-cols-2 gap-gutter-md">
-            <!-- COMPONENT: select-native -->
-            <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs">
-              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Spoken language</span>
-              <select id="spoken-lang" class="w-full rounded bg-light-surface-container-lowest border border-light-outline-variant px-3 py-2 font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none transition-colors duration-state-change">
-                <option value="auto" selected>Auto-detect</option>
+          <div id="timerange-body" class="p-gutter-lg flex flex-col gap-gutter-md">
+            <!-- Segmented Toggle -->
+            <div class="grid grid-cols-2 p-0.5 rounded-sm bg-surface-muted border border-border" role="group" aria-label="Time range mode">
+              <button type="button" data-seg="range-mode" class="py-gutter-xs px-gutter-sm rounded-xs font-label text-label-md text-on-surface-muted hover:text-on-surface transition-colors duration-state-change">
+                <span data-design-text-token="label-md">Full Video</span>
+              </button>
+              <button type="button" data-seg="range-mode" aria-pressed="true" class="py-gutter-xs px-gutter-sm rounded-xs bg-surface-elevated text-on-surface-elevated border border-border-strong font-label text-label-md transition-colors duration-state-change">
+                <span data-design-text-token="label-md">Partial Range</span>
+              </button>
+            </div>
+
+            <!-- Preset Pills -->
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Presets</span>
+              <div class="flex items-center gap-gutter-xs">
+                <button type="button" class="px-gutter-sm py-0.5 rounded-full bg-primary text-on-primary border border-indigo-accent font-label text-label-sm">
+                  <span data-design-text-token="label-sm">First 10m</span>
+                </button>
+                <button type="button" class="px-gutter-sm py-0.5 rounded-full bg-surface-muted text-on-surface-muted border border-border hover:text-on-surface font-label text-label-sm">
+                  <span data-design-text-token="label-sm">Custom</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Start & Duration / End Inputs -->
+            <div class="grid grid-cols-2 gap-gutter-sm">
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="range-start" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Start</label>
+                <input id="range-start" type="text" value="00:00:00" class="w-full rounded-sm bg-surface-muted border border-border px-gutter-sm py-gutter-xs font-mono text-mono-md tabular-nums text-on-surface-elevated focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center justify-between">
+                  <label for="range-end" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Duration / End</label>
+                  <span class="font-mono text-mono-sm text-cyan-accent" data-design-text-token="mono-sm">10m</span>
+                </div>
+                <input id="range-end" type="text" value="00:10:00" class="w-full rounded-sm bg-surface-muted border border-border px-gutter-sm py-gutter-xs font-mono text-mono-md tabular-nums text-on-surface-elevated focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+              </div>
+            </div>
+
+            <!-- Horizontal Video Timeline Scrubber -->
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="relative h-5 rounded-xs bg-surface-muted border border-border overflow-hidden flex items-center px-1">
+                <div class="h-2.5 w-[10%] rounded-xs bg-primary border border-indigo-accent relative">
+                  <span class="absolute right-0 top-0 bottom-0 w-0.5 bg-cyan-accent"></span>
+                </div>
+              </div>
+              <div class="flex items-center justify-between font-mono text-mono-sm tabular-nums text-on-surface-muted">
+                <span data-design-text-token="mono-sm">00:00:00</span>
+                <span class="text-cyan-accent" data-design-text-token="mono-sm">Active: 00:00 – 10:00</span>
+                <span data-design-text-token="mono-sm">02:01:14</span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- CARD 3: Transcription (Whisper) -->
+        <!-- COMPONENT: card-elevated -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-surface border border-border overflow-hidden">
+          <header class="flex items-center justify-between px-gutter-lg py-gutter-md border-b border-border cursor-pointer select-none" data-collapse-trigger="whisper-body">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="material-symbols-outlined text-[18px] text-cyan-accent" aria-hidden="true">graphic_eq</span>
+              <h2 class="font-title text-title-sm text-on-surface-elevated" data-design-text-token="title-sm">Transcription (Whisper)</h2>
+            </div>
+            <span class="material-symbols-outlined text-[18px] text-on-surface-muted transition-transform duration-state-change" data-collapse-icon aria-hidden="true">expand_more</span>
+          </header>
+
+          <div id="whisper-body" class="p-gutter-lg flex flex-col gap-gutter-md">
+            <!-- Spoken Language -->
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="spoken-lang" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Spoken Language</label>
+              <select id="spoken-lang" class="w-full rounded-sm bg-surface-muted border border-border text-on-surface font-body text-body-sm py-gutter-xs px-gutter-sm focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+                <option value="auto">Auto-detect</option>
+                <option value="fr" selected>French (fr)</option>
                 <option value="ja">Japanese (ja)</option>
                 <option value="en">English (en)</option>
-                <option value="es">Spanish (es)</option>
-                <option value="th">Thai (th)</option>
               </select>
-            </label>
-
-            <!-- COMPONENT: select-native -->
-            <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs">
-              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Output mode</span>
-              <select id="output-mode" class="w-full rounded bg-light-surface-container-lowest border border-light-outline-variant px-3 py-2 font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none transition-colors duration-state-change">
-                <option value="source">Original .srt</option>
-                <option value="whisper-en">Whisper English</option>
-                <option value="llm" selected>LLM Translate</option>
-              </select>
-            </label>
-          </div>
-
-          <div id="target-lang-row" class="grid grid-cols-1 gap-gutter-xs">
-            <!-- COMPONENT: select-native -->
-            <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs">
-              <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Translate to (--to)</span>
-              <select id="target-lang" class="w-full rounded bg-light-surface-container-lowest border border-light-outline-variant px-3 py-2 font-body text-body-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none transition-colors duration-state-change">
-                <option value="en" selected>English (en) — 42 chars/line</option>
-                <option value="ja">Japanese (ja) — 22 chars/line</option>
-                <option value="fr">French (fr) — 42 chars/line</option>
-                <option value="es">Spanish (es) — 42 chars/line</option>
-                <option value="zh">Chinese (zh) — 22 chars/line</option>
-              </select>
-            </label>
-          </div>
-        </section>
-
-        <!-- LLM Translation & Shortening Config -->
-        <!-- COMPONENT: card-elevated -->
-        <section id="llm-config-section" data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-md">
-          <header class="flex items-center justify-between gap-gutter-sm">
-            <div class="flex items-center gap-gutter-sm">
-              <span class="material-symbols-outlined text-[18px] text-light-primary" aria-hidden="true">translate</span>
-              <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">LLM translation &amp; shortening</h2>
             </div>
-            <span data-design-text-token="label-sm" class="px-2 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm">llama-swap</span>
-          </header>
 
-          <div class="grid grid-cols-2 gap-gutter-sm">
-            <!-- COMPONENT: select-native -->
-            <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs">
-              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Translation model</span>
-              <select id="llm-model" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-2.5 py-1.5 font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
-                <option value>auto-pick</option>
-                <option value="plamo3-8b" selected>plamo3-8b</option>
-                <option value="plamo3-2b">plamo3-2b</option>
-                <option value="hy-mt2-7b">hy-mt2-7b</option>
-                <option value="hy-mt2-1.8b-q4_k_m">hy-mt2-1.8b</option>
-                <option value="qwen3.5-4b-q4_k_m">qwen3.5-4b</option>
-                <option value="gemma-4-e2b-it-q4_k_m">gemma-4-e2b</option>
+            <!-- Whisper Model -->
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="whisper-model" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Whisper Model</label>
+              <select id="whisper-model" class="w-full rounded-sm bg-surface-muted border border-border text-on-surface font-mono text-mono-sm py-gutter-xs px-gutter-sm focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+                <option value="turbo" selected>ggml-large-v3-turbo-q5_0.bin</option>
+                <option value="large">ggml-large-v3-q5_0.bin</option>
+                <option value="medium">ggml-medium-q5_0.bin</option>
               </select>
-            </label>
-
-            <!-- COMPONENT: select-native -->
-            <label data-component-id="select-native" data-component-type="select" data-component-variant="native" class="flex flex-col gap-gutter-xs">
-              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Shorten model</span>
-              <select id="shorten-model" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-2.5 py-1.5 font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
-                <option value selected>auto-pick</option>
-                <option value="qwen3.5-4b-q4_k_m">qwen3.5-4b</option>
-                <option value="gemma-4-e2b-it-q4_k_m">gemma-4-e2b</option>
-              </select>
-            </label>
-          </div>
-
-          <div class="grid grid-cols-[1fr_110px] gap-gutter-sm items-end">
-            <label class="inline-flex items-center gap-gutter-sm py-1.5 cursor-pointer">
-              <input id="flag-shorten" type="checkbox" checked class="rounded-sm border-light-outline text-light-primary focus:ring-light-primary">
-              <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface">Shorten for reading speed</span>
-            </label>
-
-            <!-- COMPONENT: input-field-text -->
-            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
-              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Max chars</span>
-              <input id="max-chars" type="number" value="42" min="12" max="80" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-2.5 py-1.5 font-mono text-mono-sm text-light-on-surface tabular-nums focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
-            </label>
-          </div>
-
-          <div class="grid grid-cols-1 gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant">
-            <!-- COMPONENT: input-field-text -->
-            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
-              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Server URL (--llm-url)</span>
-              <input id="llm-url" type="text" value="http://127.0.0.1:9931/v1" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-3 py-1.5 font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
-            </label>
-
-            <!-- COMPONENT: input-field-text -->
-            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
-              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">API key (--llm-key, optional)</span>
-              <input id="llm-key" type="password" placeholder="Uses $OPENAI_API_KEY or ~/llm/api-key" class="w-full rounded bg-light-surface-container-low border border-light-outline-variant px-3 py-1.5 font-body text-body-sm text-light-on-surface placeholder:text-light-on-surface-variant focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
-            </label>
-          </div>
-        </section>
-
-        <!-- Collapsible Advanced CLI Options -->
-        <section class="rounded-md bg-light-surface-container border border-light-outline-variant">
-          <button id="advanced-toggle" type="button" aria-expanded="false" aria-controls="advanced-panel" class="w-full px-gutter-md py-3 flex items-center justify-between gap-gutter-sm text-left hover:bg-light-surface-container-high rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change">
-            <div class="flex items-center gap-gutter-sm">
-              <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant" aria-hidden="true">tune</span>
-              <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface">Whisper &amp; output options</span>
             </div>
-            <span id="advanced-chevron" class="material-symbols-outlined text-[18px] text-light-on-surface-variant transition-transform duration-surface-enter" aria-hidden="true">expand_more</span>
-          </button>
 
-          <div id="advanced-panel" hidden class="px-gutter-md pb-gutter-md pt-gutter-sm border-t border-light-outline-variant flex flex-col gap-gutter-md">
-            <!-- COMPONENT: input-field-text -->
-            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
-              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Whisper model (--model)</span>
-              <input id="whisper-model" type="text" value="~/.cache/whisper-cpp/ggml-large-v3-turbo-q5_0.bin" class="w-full rounded bg-light-surface-container-lowest border border-light-outline-variant px-3 py-1.5 font-mono text-mono-sm text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
-            </label>
-
-            <!-- COMPONENT: input-field-text -->
-            <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-gutter-xs">
-              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface">Output .srt path (--out)</span>
-              <input id="out-path" type="text" placeholder="Default: next to input media" class="w-full rounded bg-light-surface-container-lowest border border-light-outline-variant px-3 py-1.5 font-mono text-mono-sm text-light-on-surface placeholder:text-light-on-surface-variant focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
-            </label>
-
-            <label class="inline-flex items-center gap-gutter-sm cursor-pointer">
-              <input id="flag-cpu" type="checkbox" class="rounded-sm border-light-outline text-light-primary focus:ring-light-primary">
-              <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface">Force Whisper on CPU (--cpu)</span>
-            </label>
-          </div>
-        </section>
-
-        <!-- Primary Action + CLI Preview -->
-        <section class="flex flex-col gap-gutter-sm">
-          <!-- COMPONENT: button-with-icon -->
-          <button id="run-job-btn" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-3 rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary focus-visible:ring-offset-2 active:scale-[0.99] transition-colors duration-state-change ease-state-change">
-            <span id="run-btn-icon" class="material-symbols-outlined text-[18px]" aria-hidden="true">play_arrow</span>
-            <span id="run-btn-label" data-design-text-token="label-lg">Generate subtitles</span>
-          </button>
-
-          <div class="rounded bg-light-surface-container px-3 py-2 border border-light-outline-variant">
-            <p id="cli-preview" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant break-all">subs-rs midnight_train_4k.mkv --to en --llm-model plamo3-8b</p>
-          </div>
-        </section>
-
-        <!-- Live Pipeline Progress -->
-        <!-- COMPONENT: card-elevated -->
-        <article id="progress-card" data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="w-full rounded-md bg-light-surface-container-lowest border border-light-outline-variant p-gutter-md flex flex-col gap-gutter-md">
-          <header class="flex items-center justify-between gap-gutter-sm">
-            <h3 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Pipeline status</h3>
-            <span id="pipeline-badge" data-design-text-token="label-sm" class="px-2.5 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm">Completed</span>
-          </header>
-
-          <!-- Progress Bar -->
-          <div class="flex flex-col gap-1.5">
+            <!-- Device Toggle -->
             <div class="flex items-center justify-between gap-gutter-sm">
-              <span id="progress-label" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface">642 subtitles • source &#39;ja&#39;</span>
-              <span id="progress-pct" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface tabular-nums">100%</span>
+              <span class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Compute Device</span>
+              <div class="grid grid-cols-2 p-0.5 rounded-sm bg-surface-muted border border-border w-32" role="group" aria-label="Whisper device">
+                <button type="button" data-seg="whisper-dev" aria-pressed="true" class="py-0.5 px-gutter-sm rounded-xs bg-surface-elevated text-cyan-accent border border-border-strong font-mono text-mono-sm">
+                  <span data-design-text-token="mono-sm">GPU</span>
+                </button>
+                <button type="button" data-seg="whisper-dev" class="py-0.5 px-gutter-sm rounded-xs text-on-surface-muted hover:text-on-surface font-mono text-mono-sm">
+                  <span data-design-text-token="mono-sm">CPU</span>
+                </button>
+              </div>
             </div>
-            <div class="w-full h-2 rounded-full bg-light-surface-container-high overflow-hidden">
-              <div id="progress-bar" class="h-full rounded-full bg-light-secondary transition-all duration-surface-enter" style="width: 100%;"></div>
+
+            <!-- Expandable Advanced Drawer -->
+            <div class="border-t border-border pt-gutter-sm">
+              <button type="button" class="w-full flex items-center justify-between py-gutter-xs text-on-surface-muted hover:text-on-surface" data-collapse-trigger="whisper-advanced">
+                <span class="font-label text-label-md" data-design-text-token="label-md">Advanced</span>
+                <span class="material-symbols-outlined text-[16px]" data-collapse-icon aria-hidden="true">expand_more</span>
+              </button>
+
+              <div id="whisper-advanced" class="pt-gutter-sm flex flex-col gap-gutter-sm">
+                <!-- Normalize audio switch -->
+                <!-- COMPONENT: toggle-label -->
+                <label data-component-id="toggle-label" data-component-type="toggle" data-component-variant="with-label" class="flex items-center justify-between gap-gutter-sm cursor-pointer">
+                  <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Normalize audio</span>
+                  <button type="button" role="switch" aria-checked="true" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-indigo-accent bg-primary p-0.5 transition-colors duration-state-change ease-state-change">
+                    <span class="pointer-events-none inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary transition-transform duration-state-change ease-state-change"></span>
+                  </button>
+                </label>
+
+                <!-- Pass 2 gap rescue toggle -->
+                <label data-component-id="toggle-label" data-component-type="toggle" data-component-variant="with-label" class="flex items-center justify-between gap-gutter-sm cursor-pointer">
+                  <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Pass 2 gap rescue</span>
+                  <button type="button" role="switch" aria-checked="true" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-indigo-accent bg-primary p-0.5 transition-colors duration-state-change ease-state-change">
+                    <span class="pointer-events-none inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary transition-transform duration-state-change ease-state-change"></span>
+                  </button>
+                </label>
+
+                <!-- Numeric inputs: Beam size, Max chars/line, Max lines -->
+                <div class="grid grid-cols-3 gap-gutter-xs pt-gutter-xs">
+                  <div class="flex flex-col gap-gutter-xs">
+                    <label for="beam-size" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Beam size</label>
+                    <input id="beam-size" type="number" value="5" class="w-full rounded-sm bg-surface-muted border border-border px-gutter-sm py-gutter-xs font-mono text-mono-sm tabular-nums text-on-surface">
+                  </div>
+                  <div class="flex flex-col gap-gutter-xs">
+                    <label for="max-chars" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Max chars</label>
+                    <input id="max-chars" type="number" value="42" class="w-full rounded-sm bg-surface-muted border border-border px-gutter-sm py-gutter-xs font-mono text-mono-sm tabular-nums text-on-surface">
+                  </div>
+                  <div class="flex flex-col gap-gutter-xs">
+                    <label for="max-lines" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Max lines</label>
+                    <input id="max-lines" type="number" value="2" class="w-full rounded-sm bg-surface-muted border border-border px-gutter-sm py-gutter-xs font-mono text-mono-sm tabular-nums text-on-surface">
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-
-          <!-- 3-Stage Breakdown -->
-          <ol class="flex flex-col gap-gutter-sm pt-gutter-xs border-t border-light-outline-variant">
-            <li id="step-ffmpeg" class="flex items-start justify-between gap-gutter-sm">
-              <div class="flex items-center gap-gutter-sm">
-                <span class="material-symbols-outlined text-[16px] text-light-secondary" aria-hidden="true">check_circle</span>
-                <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface">ffmpeg audio decode</span>
-              </div>
-              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">16 kHz mono</span>
-            </li>
-            <li id="step-whisper" class="flex items-start justify-between gap-gutter-sm">
-              <div class="flex items-center gap-gutter-sm">
-                <span class="material-symbols-outlined text-[16px] text-light-secondary" aria-hidden="true">check_circle</span>
-                <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface">Whisper transcription</span>
-              </div>
-              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">18.4x real time</span>
-            </li>
-            <li id="step-llm" class="flex items-start justify-between gap-gutter-sm">
-              <div class="flex items-center gap-gutter-sm">
-                <span class="material-symbols-outlined text-[16px] text-light-secondary" aria-hidden="true">check_circle</span>
-                <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface">llama-swap translate &amp; shorten</span>
-              </div>
-              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">plamo3-8b</span>
-            </li>
-          </ol>
         </article>
+
+        <!-- CARD 4: Speaker Diarization -->
+        <!-- COMPONENT: card-elevated -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-surface border border-border overflow-hidden">
+          <header class="flex items-center justify-between px-gutter-lg py-gutter-md border-b border-border">
+            <div class="flex items-center gap-gutter-sm cursor-pointer select-none" data-collapse-trigger="diarize-body">
+              <span class="material-symbols-outlined text-[18px] text-cyan-accent" aria-hidden="true">record_voice_over</span>
+              <h2 class="font-title text-title-sm text-on-surface-elevated" data-design-text-token="title-sm">Speaker Diarization</h2>
+            </div>
+            <!-- COMPONENT: toggle-standard -->
+            <button data-component-id="toggle-standard" data-component-type="toggle" data-component-variant="standard" type="button" role="switch" aria-checked="true" aria-label="Separate Speakers (RTTM)" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-indigo-accent bg-primary p-0.5 transition-colors duration-state-change ease-state-change">
+              <span class="pointer-events-none inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary transition-transform duration-state-change ease-state-change"></span>
+            </button>
+          </header>
+
+          <div id="diarize-body" class="p-gutter-lg flex flex-col gap-gutter-md">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Separate Speakers (RTTM)</span>
+              <button type="button" class="inline-flex items-center gap-1 px-gutter-sm py-gutter-xs rounded-sm bg-surface-muted border border-border hover:border-border-strong font-mono text-mono-sm text-on-surface-muted hover:text-on-surface">
+                <span class="material-symbols-outlined text-[14px]" aria-hidden="true">attach_file</span>
+                <span data-design-text-token="mono-sm">Attach .rttm</span>
+              </button>
+            </div>
+
+            <!-- Min / Max Speakers -->
+            <div class="grid grid-cols-2 gap-gutter-sm">
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="min-speakers" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Min speakers</label>
+                <input id="min-speakers" type="number" value="2" min="1" max="10" class="w-full rounded-sm bg-surface-muted border border-border px-gutter-sm py-gutter-xs font-mono text-mono-sm tabular-nums text-on-surface">
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="max-speakers" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Max speakers</label>
+                <input id="max-speakers" type="number" value="10" min="1" max="20" class="w-full rounded-sm bg-surface-muted border border-border px-gutter-sm py-gutter-xs font-mono text-mono-sm tabular-nums text-on-surface">
+              </div>
+            </div>
+
+            <!-- Style Radio Pills -->
+            <div class="flex flex-col gap-gutter-xs">
+              <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Dialogue Formatting</span>
+              <div class="grid grid-cols-2 gap-gutter-xs">
+                <button type="button" data-seg="speaker-style" aria-pressed="true" class="flex items-center justify-center gap-1 py-gutter-xs px-gutter-sm rounded-sm bg-surface-elevated border border-indigo-accent text-on-surface-elevated font-mono text-mono-sm">
+                  <span data-design-text-token="mono-sm">Dashes (- )</span>
+                </button>
+                <button type="button" data-seg="speaker-style" class="flex items-center justify-center gap-1 py-gutter-xs px-gutter-sm rounded-sm bg-surface-muted border border-border text-on-surface-muted hover:text-on-surface font-mono text-mono-sm">
+                  <span data-design-text-token="mono-sm">Tags ([S1])</span>
+                </button>
+              </div>
+              <span class="font-body text-body-sm text-cyan-accent" data-design-text-token="body-sm">Recommended: Dialogue dashes (- )</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- CARD 5: Translation & Shortening -->
+        <!-- COMPONENT: card-elevated -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="rounded-md bg-surface border border-border overflow-hidden">
+          <header class="flex items-center justify-between px-gutter-lg py-gutter-md border-b border-border">
+            <div class="flex items-center gap-gutter-sm cursor-pointer select-none" data-collapse-trigger="translate-body">
+              <span class="material-symbols-outlined text-[18px] text-cyan-accent" aria-hidden="true">translate</span>
+              <h2 class="font-title text-title-sm text-on-surface-elevated" data-design-text-token="title-sm">Translation &amp; Shortening</h2>
+            </div>
+            <!-- COMPONENT: toggle-standard -->
+            <button data-component-id="toggle-standard" data-component-type="toggle" data-component-variant="standard" type="button" role="switch" aria-checked="true" aria-label="Translate Subtitles" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-indigo-accent bg-primary p-0.5 transition-colors duration-state-change ease-state-change">
+              <span class="pointer-events-none inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary transition-transform duration-state-change ease-state-change"></span>
+            </button>
+          </header>
+
+          <div id="translate-body" class="p-gutter-lg flex flex-col gap-gutter-md">
+            <!-- Target Language -->
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="target-lang" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Target Language</label>
+              <select id="target-lang" class="w-full rounded-sm bg-surface-muted border border-border text-on-surface font-body text-body-sm py-gutter-xs px-gutter-sm focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+                <option value="ja" selected>Japanese (ja)</option>
+                <option value="en">English (en)</option>
+                <option value="es">Spanish (es)</option>
+              </select>
+            </div>
+
+            <!-- Translation Model -->
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="trans-model" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Translation Model</label>
+              <select id="trans-model" class="w-full rounded-sm bg-surface-muted border border-border text-on-surface font-mono text-mono-sm py-gutter-xs px-gutter-sm focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+                <option value="hy-mt2-1.8b-q4_k_m" selected>hy-mt2-1.8b-q4_k_m</option>
+                <option value="plamo3-8b">plamo3-8b</option>
+                <option value="qwen3.5-4b-q4_k_m">qwen3.5-4b-q4_k_m</option>
+                <option value="gemma-4-e2b-it-q4_k_m">gemma-4-e2b-it-q4_k_m</option>
+              </select>
+            </div>
+
+            <!-- Shorten Model -->
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="shorten-model" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Shorten Model</label>
+              <select id="shorten-model" class="w-full rounded-sm bg-surface-muted border border-border text-on-surface font-mono text-mono-sm py-gutter-xs px-gutter-sm focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+                <option value="qwen3.5-4b-q4_k_m" selected>qwen3.5-4b-q4_k_m</option>
+                <option value="gemma-4-e2b-it-q4_k_m">gemma-4-e2b-it-q4_k_m</option>
+              </select>
+            </div>
+
+            <!-- Movie Reading Speed Slider -->
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between gap-gutter-sm">
+                <label for="reading-speed" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Movie Reading Speed</label>
+                <span id="reading-speed-val" class="font-mono text-mono-sm tabular-nums text-cyan-accent" data-design-text-token="mono-sm">6.0 cps · 18 chars/line</span>
+              </div>
+              <input id="reading-speed" type="range" min="4.0" max="10.0" step="0.5" value="6.0" class="studio-slider w-full">
+            </div>
+
+            <!-- Skip Shortening Toggle -->
+            <label data-component-id="toggle-label" data-component-type="toggle" data-component-variant="with-label" class="flex items-center justify-between gap-gutter-sm cursor-pointer pt-gutter-xs border-t border-border">
+              <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Skip shortening</span>
+              <button type="button" role="switch" aria-checked="false" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-border-strong bg-surface-muted p-0.5 transition-colors duration-state-change ease-state-change">
+                <span class="pointer-events-none inline-block h-3.5 w-3.5 translate-x-0 rounded-full bg-on-surface-muted transition-transform duration-state-change ease-state-change"></span>
+              </button>
+            </label>
+          </div>
+        </article>
+
       </aside>
 
-      <!-- Right Pane: Subtitle Preview & Export -->
-      <section class="p-gutter-lg lg:p-gutter-xl flex flex-col gap-gutter-lg">
+      <!-- 3. MAIN RIGHT WORKSPACE (2 STACKED PANELS) -->
+      <main class="flex flex-col gap-gutter-lg min-w-0">
 
-        <!-- Output Summary & Export Bar -->
-        <div class="rounded-md bg-light-surface-container-lowest border border-light-outline-variant p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
-          <div class="flex flex-col gap-gutter-xs">
-            <div class="flex items-center gap-gutter-sm">
-              <span class="material-symbols-outlined text-[20px] text-light-secondary" aria-hidden="true">description</span>
-              <h2 id="output-filename" data-design-text-token="headline-md" class="font-headline text-headline-md text-light-on-surface">midnight_train_4k.en.srt</h2>
+        <!-- UPPER PANEL: Pipeline Progress & Timing Bar -->
+        <section class="rounded-md bg-surface border border-border p-gutter-lg flex flex-col gap-gutter-md" aria-label="Pipeline Progress">
+          <!-- 6-step horizontal stepper -->
+          <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-gutter-sm">
+            <!-- Step 1 -->
+            <div class="flex flex-col gap-gutter-xs p-gutter-sm rounded-sm bg-surface-muted border border-border">
+              <div class="flex items-center justify-between gap-1">
+                <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">1. Audio Decode</span>
+                <span class="material-symbols-outlined text-[15px] text-success" aria-hidden="true">check_circle</span>
+              </div>
+              <span class="font-mono text-mono-sm tabular-nums text-on-success-surface" data-design-text-token="mono-sm">0.8s</span>
             </div>
-            <p id="output-summary" data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">642 cues • Detected language: ja • Max 42 chars/line, 2 lines</p>
+
+            <!-- Step 2 -->
+            <div class="flex flex-col gap-gutter-xs p-gutter-sm rounded-sm bg-surface-muted border border-border">
+              <div class="flex items-center justify-between gap-1">
+                <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">2. Diarize</span>
+                <span class="material-symbols-outlined text-[15px] text-success" aria-hidden="true">check_circle</span>
+              </div>
+              <span class="font-mono text-mono-sm tabular-nums text-on-success-surface" data-design-text-token="mono-sm">done</span>
+            </div>
+
+            <!-- Step 3 -->
+            <div class="flex flex-col gap-gutter-xs p-gutter-sm rounded-sm bg-surface-muted border border-border">
+              <div class="flex items-center justify-between gap-1">
+                <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">3. Whisper Pass 1</span>
+                <span class="material-symbols-outlined text-[15px] text-success" aria-hidden="true">check_circle</span>
+              </div>
+              <span class="font-mono text-mono-sm tabular-nums text-on-success-surface" data-design-text-token="mono-sm">14.2s · 42x RT</span>
+            </div>
+
+            <!-- Step 4 -->
+            <div class="flex flex-col gap-gutter-xs p-gutter-sm rounded-sm bg-surface-muted border border-border">
+              <div class="flex items-center justify-between gap-1">
+                <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">4. Gap Rescue</span>
+                <span class="material-symbols-outlined text-[15px] text-success" aria-hidden="true">check_circle</span>
+              </div>
+              <span class="font-mono text-mono-sm tabular-nums text-on-success-surface" data-design-text-token="mono-sm">3.1s</span>
+            </div>
+
+            <!-- Step 5 -->
+            <div class="flex flex-col gap-gutter-xs p-gutter-sm rounded-sm bg-surface-muted border border-border">
+              <div class="flex items-center justify-between gap-1">
+                <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">5. Translate</span>
+                <span class="material-symbols-outlined text-[15px] text-success" aria-hidden="true">check_circle</span>
+              </div>
+              <span class="font-mono text-mono-sm tabular-nums text-on-success-surface" data-design-text-token="mono-sm">hy-mt2 · 18.4s</span>
+            </div>
+
+            <!-- Step 6 (Active / Finalizing) -->
+            <div class="flex flex-col gap-gutter-xs p-gutter-sm rounded-sm bg-surface-elevated border border-indigo-accent">
+              <div class="flex items-center justify-between gap-1">
+                <span class="font-label text-label-sm text-on-surface-elevated" data-design-text-token="label-sm">6. Shorten</span>
+                <span class="material-symbols-outlined text-[15px] text-cyan-accent" aria-hidden="true">autorenew</span>
+              </div>
+              <span class="font-mono text-mono-sm tabular-nums text-cyan-accent" data-design-text-token="mono-sm">qwen3.5 · 6.2s</span>
+            </div>
           </div>
 
-          <div class="flex items-center gap-gutter-sm">
-            <!-- COMPONENT: button-secondary -->
-            <button id="copy-srt-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-2 rounded bg-light-surface-container-low text-light-on-surface border border-light-outline-variant font-label text-label-md hover:bg-light-surface-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change">
-              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">content_copy</span>
-              <span id="copy-srt-label" data-design-text-token="label-md">Copy .srt</span>
-            </button>
-
-            <!-- COMPONENT: button-primary -->
-            <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-2 rounded bg-light-primary text-light-on-primary font-label text-label-md hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change">
-              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">folder_open</span>
-              <span data-design-text-token="label-md">Open .srt folder</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Cue Filter & Bilingual Toggle Toolbar -->
-        <div class="flex flex-wrap items-center justify-between gap-gutter-md">
-          <!-- COMPONENT: input-field-icon -->
-          <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="flex-1 min-w-[240px] max-w-md">
-            <span class="sr-only">Filter subtitle cues</span>
-            <div class="relative flex items-center">
-              <span class="material-symbols-outlined text-light-on-surface-variant text-[18px] absolute left-3 pointer-events-none" aria-hidden="true">search</span>
-              <input id="cue-search" type="search" placeholder="Filter dialogue or timecode..." class="w-full rounded bg-light-surface-container-lowest border border-light-outline-variant pl-9 pr-gutter-md py-2 font-body text-body-sm text-light-on-surface placeholder:text-light-on-surface-variant focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none transition-colors duration-state-change">
+          <!-- Progress Bar + VRAM Handoff Note + Elapsed Timer -->
+          <div class="flex flex-col gap-gutter-sm">
+            <div class="w-full h-1.5 rounded-full bg-surface-muted overflow-hidden border border-border">
+              <div class="h-full w-[92%] rounded-full bg-indigo-accent"></div>
             </div>
-          </label>
+            <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="material-symbols-outlined text-[16px] text-cyan-accent" aria-hidden="true">memory</span>
+                <span class="font-mono text-mono-sm text-on-surface-muted" data-design-text-token="mono-sm">VRAM Handoff:</span>
+                <span class="font-mono text-mono-sm text-on-surface-elevated" data-design-text-token="mono-sm">Whisper unloaded -&gt; LLM active</span>
+              </div>
+              <div class="flex items-center gap-gutter-sm">
+                <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Total Elapsed</span>
+                <span class="font-mono text-mono-md tabular-nums text-cyan-accent" data-design-text-token="mono-md">00:42.7</span>
+              </div>
+            </div>
+          </div>
+        </section>
 
-          <label class="inline-flex items-center gap-gutter-sm cursor-pointer select-none px-3 py-2 rounded bg-light-surface-container-low border border-light-outline-variant">
-            <input id="toggle-bilingual" type="checkbox" checked class="rounded-sm border-light-outline text-light-primary focus:ring-light-primary">
-            <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface">Show source dialogue (ja)</span>
-          </label>
-        </div>
+        <!-- LOWER PANEL: Side-by-Side Subtitle Preview & Inspector -->
+        <section class="rounded-md bg-surface border border-border flex flex-col overflow-hidden" aria-label="Subtitle Preview and Inspector">
+          <!-- Toolbar -->
+          <div class="flex flex-wrap items-center justify-between gap-gutter-md px-gutter-lg py-gutter-md border-b border-border bg-surface">
+            <!-- View Mode Tabs -->
+            <div class="inline-flex p-0.5 rounded-sm bg-surface-muted border border-border" role="tablist" aria-label="Subtitle view mode">
+              <button type="button" role="tab" aria-selected="true" data-view-tab="both" class="px-gutter-md py-gutter-xs rounded-xs bg-surface-elevated text-on-surface-elevated border border-border-strong font-label text-label-md transition-colors duration-state-change">
+                <span data-design-text-token="label-md">Side-by-Side</span>
+              </button>
+              <button type="button" role="tab" aria-selected="false" data-view-tab="translated" class="px-gutter-md py-gutter-xs rounded-xs text-on-surface-muted hover:text-on-surface font-label text-label-md transition-colors duration-state-change">
+                <span data-design-text-token="label-md">Translated Only</span>
+              </button>
+              <button type="button" role="tab" aria-selected="false" data-view-tab="source" class="px-gutter-md py-gutter-xs rounded-xs text-on-surface-muted hover:text-on-surface font-label text-label-md transition-colors duration-state-change">
+                <span data-design-text-token="label-md">Source Only</span>
+              </button>
+            </div>
 
-        <!-- Subtitle Cue Feed -->
-        <div id="cue-list" class="flex flex-col gap-gutter-sm">
-          <!-- Populated cleanly via JS -->
-        </div>
+            <!-- Search + Cue Count + Reading Speed Warning Badge -->
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <div class="relative">
+                <span class="material-symbols-outlined text-[16px] text-on-surface-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+                <input id="cue-search" type="search" placeholder="Filter cues or timestamps..." class="w-56 rounded-sm bg-surface-muted border border-border pl-8 pr-gutter-sm py-gutter-xs font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+              </div>
 
-      </section>
-    </main>
+              <span class="inline-flex items-center px-gutter-sm py-gutter-xs rounded-full bg-surface-muted border border-border font-mono text-mono-sm tabular-nums text-on-surface" data-design-text-token="mono-sm">
+                142 cues · 00:01:44 – 00:10:00
+              </span>
+
+              <span class="inline-flex items-center gap-1 px-gutter-sm py-gutter-xs rounded-full bg-warning-surface border border-border font-mono text-mono-sm tabular-nums text-on-warning-surface" data-design-text-token="mono-sm">
+                <span class="material-symbols-outlined text-[14px]" aria-hidden="true">warning</span>
+                <span>1 cue &gt; 6.0 cps</span>
+              </span>
+            </div>
+          </div>
+
+          <!-- Scrollable Cue Table -->
+          <!-- COMPONENT: table-interactive -->
+          <div data-component-id="table-interactive" data-component-type="table" data-component-variant="interactive" class="w-full overflow-x-auto">
+            <table class="w-full text-left border-collapse">
+              <thead class="bg-surface-muted border-b border-border">
+                <tr>
+                  <th scope="col" class="w-16 px-gutter-md py-gutter-sm text-on-surface-muted font-label text-label-md">
+                    <span data-design-text-token="label-md">Cue #</span>
+                  </th>
+                  <th scope="col" class="w-56 px-gutter-md py-gutter-sm text-on-surface-muted font-label text-label-md">
+                    <span data-design-text-token="label-md">Timestamp Range</span>
+                  </th>
+                  <th scope="col" data-col="source" class="px-gutter-md py-gutter-sm text-on-surface-muted font-label text-label-md">
+                    <span data-design-text-token="label-md">Source Subtitle (French)</span>
+                  </th>
+                  <th scope="col" data-col="translated" class="px-gutter-md py-gutter-sm text-on-surface-muted font-label text-label-md">
+                    <span data-design-text-token="label-md">Translated Subtitle (Japanese)</span>
+                  </th>
+                  <th scope="col" class="w-28 px-gutter-md py-gutter-sm text-right text-on-surface-muted font-label text-label-md">
+                    <span data-design-text-token="label-md">Speed</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody id="cue-tbody" class="divide-y divide-border">
+                <!-- Row 1 -->
+                <tr class="hover:bg-surface-elevated transition-colors duration-state-change ease-state-change">
+                  <td class="px-gutter-md py-gutter-md align-top font-mono text-mono-md tabular-nums text-on-surface-muted">
+                    <span data-design-text-token="mono-md">1</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top font-mono text-mono-sm tabular-nums text-cyan-accent whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">00:01:44,825 --&gt; 00:01:47,510</span>
+                  </td>
+                  <td data-col="source" class="px-gutter-md py-gutter-md align-top font-body text-body-md text-on-surface">
+                    <span data-design-text-token="body-md">Et quoi, charmante Élise, vous devenez mélancolique...</span>
+                  </td>
+                  <td data-col="translated" class="px-gutter-md py-gutter-md align-top font-body text-body-md text-on-surface-elevated">
+                    <span data-design-text-token="body-md">どうした、愛しいエリーゼ、なぜそんなに沈んでいるの？</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top text-right whitespace-nowrap">
+                    <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-success-surface text-on-success-surface font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">5.2 cps</span>
+                  </td>
+                </tr>
+
+                <!-- Row 2 (Cue 4) -->
+                <tr class="hover:bg-surface-elevated transition-colors duration-state-change ease-state-change">
+                  <td class="px-gutter-md py-gutter-md align-top font-mono text-mono-md tabular-nums text-on-surface-muted">
+                    <span data-design-text-token="mono-md">4</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top font-mono text-mono-sm tabular-nums text-cyan-accent whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">00:01:51,120 --&gt; 00:01:54,680</span>
+                  </td>
+                  <td data-col="source" class="px-gutter-md py-gutter-md align-top font-body text-body-md text-on-surface">
+                    <span data-design-text-token="body-md">Hélas ! Valère, j&#39;ai bien sujet de l&#39;être dans la crainte où je suis.</span>
+                  </td>
+                  <td data-col="translated" class="px-gutter-md py-gutter-md align-top font-body text-body-md text-on-surface-elevated">
+                    <span data-design-text-token="body-md">ああ、ヴァレール、この不安では無理もないわ。</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top text-right whitespace-nowrap">
+                    <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-success-surface text-on-success-surface font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">5.4 cps</span>
+                  </td>
+                </tr>
+
+                <!-- Row 3 (Cue 7) -->
+                <tr class="hover:bg-surface-elevated transition-colors duration-state-change ease-state-change">
+                  <td class="px-gutter-md py-gutter-md align-top font-mono text-mono-md tabular-nums text-on-surface-muted">
+                    <span data-design-text-token="mono-md">7</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top font-mono text-mono-sm tabular-nums text-cyan-accent whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">00:02:00,000 --&gt; 00:02:03,540</span>
+                  </td>
+                  <td data-col="source" class="px-gutter-md py-gutter-md align-top font-body text-body-md text-on-surface">
+                    <span data-design-text-token="body-md">Non, Valère, je ne puis pas me repentir de tout ce que je fais pour vous.</span>
+                  </td>
+                  <td data-col="translated" class="px-gutter-md py-gutter-md align-top font-body text-body-md text-on-surface-elevated">
+                    <span data-design-text-token="body-md">いいえ、ヴァレール、あなたへの行いを後悔していません。</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top text-right whitespace-nowrap">
+                    <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-success-surface text-on-success-surface font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">5.8 cps</span>
+                  </td>
+                </tr>
+
+                <!-- Row 4 (Cue 19 - Warning speed cue) -->
+                <tr class="hover:bg-surface-elevated transition-colors duration-state-change ease-state-change">
+                  <td class="px-gutter-md py-gutter-md align-top font-mono text-mono-md tabular-nums text-on-surface-muted">
+                    <span data-design-text-token="mono-md">19</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top font-mono text-mono-sm tabular-nums text-cyan-accent whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">00:02:41,310 --&gt; 00:02:43,920</span>
+                  </td>
+                  <td data-col="source" class="px-gutter-md py-gutter-md align-top font-body text-body-md text-on-surface">
+                    <span data-design-text-token="body-md">Mais je crains que votre père n&#39;approuve jamais notre inclination.</span>
+                  </td>
+                  <td data-col="translated" class="px-gutter-md py-gutter-md align-top font-body text-body-md text-on-surface-elevated">
+                    <span data-design-text-token="body-md">ただお父様が私たちの仲をお許しになるか心配です。</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top text-right whitespace-nowrap">
+                    <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-warning-surface text-on-warning-surface font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">6.4 cps</span>
+                  </td>
+                </tr>
+
+                <!-- Row 5 (Cue 43 - Two-speaker dashed dialogue) -->
+                <tr class="bg-surface-elevated/60 hover:bg-surface-elevated transition-colors duration-state-change ease-state-change">
+                  <td class="px-gutter-md py-gutter-md align-top font-mono text-mono-md tabular-nums text-cyan-accent">
+                    <span data-design-text-token="mono-md">43</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top font-mono text-mono-sm tabular-nums text-cyan-accent whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">00:03:39,068 --&gt; 00:03:41,560</span>
+                  </td>
+                  <td data-col="source" class="px-gutter-md py-gutter-md align-top font-body text-body-md text-on-surface">
+                    <div class="flex flex-col gap-0.5" data-design-text-token="body-md">
+                      <span>- Et pourquoi cette inquiétude ?</span>
+                      <span>- Je n&#39;aurais rien à craindre si...</span>
+                    </div>
+                  </td>
+                  <td data-col="translated" class="px-gutter-md py-gutter-md align-top font-body text-body-md text-on-surface-elevated">
+                    <div class="flex flex-col gap-0.5" data-design-text-token="body-md">
+                      <span>- なぜそんなに不安なの？</span>
+                      <span>- 何も恐れることはないわ</span>
+                    </div>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top text-right whitespace-nowrap">
+                    <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-success-surface text-on-success-surface font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">5.6 cps</span>
+                  </td>
+                </tr>
+
+                <!-- Row 6 (Cue 58) -->
+                <tr class="hover:bg-surface-elevated transition-colors duration-state-change ease-state-change">
+                  <td class="px-gutter-md py-gutter-md align-top font-mono text-mono-md tabular-nums text-on-surface-muted">
+                    <span data-design-text-token="mono-md">58</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top font-mono text-mono-sm tabular-nums text-cyan-accent whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">00:04:18,440 --&gt; 00:04:21,190</span>
+                  </td>
+                  <td data-col="source" class="px-gutter-md py-gutter-md align-top font-body text-body-md text-on-surface">
+                    <span data-design-text-token="body-md">Tout le monde sait assez l&#39;humeur avare de monsieur votre père.</span>
+                  </td>
+                  <td data-col="translated" class="px-gutter-md py-gutter-md align-top font-body text-body-md text-on-surface-elevated">
+                    <span data-design-text-token="body-md">お父上の強欲さは誰もが知るところです。</span>
+                  </td>
+                  <td class="px-gutter-md py-gutter-md align-top text-right whitespace-nowrap">
+                    <span class="inline-flex items-center px-gutter-sm py-0.5 rounded-full bg-success-surface text-on-success-surface font-mono text-mono-sm tabular-nums" data-design-text-token="mono-sm">5.1 cps</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+      </main>
+    </div>
   </div>
 
   <script>
-    const SAMPLE_CUES = [
-      {
-        index: 1,
-        start: "00:01:12,400",
-        end: "00:01:15,850",
-        duration: "3.4s",
-        source: "終電まであと五分しかない。",
-        text: "Only five minutes left\nuntil the last train.",
-        shortened: false
-      },
-      {
-        index: 2,
-        start: "00:01:16,100",
-        end: "00:01:19,600",
-        duration: "3.5s",
-        source: "駅の北口で待っているから、急いで。",
-        text: "I'm waiting at the north exit,\nso hurry.",
-        shortened: true
-      },
-      {
-        index: 3,
-        start: "00:01:20,250",
-        end: "00:01:23,400",
-        duration: "3.1s",
-        source: "雨足が強くなってきたね。",
-        text: "The rain is picking up.",
-        shortened: false
-      },
-      {
-        index: 4,
-        start: "00:01:24,050",
-        end: "00:01:28,150",
-        duration: "4.1s",
-        source: "傘を忘れてしまったから、少し走らないと濡れてしまう。",
-        text: "I forgot my umbrella.\nWe'll have to run for it.",
-        shortened: true
-      },
-      {
-        index: 5,
-        start: "00:01:29,000",
-        end: "00:01:32,450",
-        duration: "3.4s",
-        source: "改札の向こうにベンチが見えるでしょう？",
-        text: "See that bench past\nthe ticket gate?",
-        shortened: false
-      },
-      {
-        index: 6,
-        start: "00:01:33,120",
-        end: "00:01:36,900",
-        duration: "3.8s",
-        source: "あそこで荷物を整理してから帰ろう。",
-        text: "Let's sort our bags there\nbefore heading home.",
-        shortened: true
-      }
-    ];
-
-    const state = {
-      isSrtInput: false,
-      stage: "done",
-      showBilingual: true,
-      query: ""
-    };
-
-    const cueListEl = document.getElementById("cue-list");
-    const cliPreviewEl = document.getElementById("cli-preview");
-    const spokenLangEl = document.getElementById("spoken-lang");
-    const outputModeEl = document.getElementById("output-mode");
-    const targetLangEl = document.getElementById("target-lang");
-    const targetLangRowEl = document.getElementById("target-lang-row");
-    const llmConfigSectionEl = document.getElementById("llm-config-section");
-    const llmModelEl = document.getElementById("llm-model");
-    const shortenModelEl = document.getElementById("shorten-model");
-    const shortenFlagEl = document.getElementById("flag-shorten");
-    const llmUrlEl = document.getElementById("llm-url");
-    const llmKeyEl = document.getElementById("llm-key");
-    const outPathEl = document.getElementById("out-path");
-    const maxCharsEl = document.getElementById("max-chars");
-    const cpuEl = document.getElementById("flag-cpu");
-    const hwBadgeEl = document.getElementById("hw-badge-text");
-    const outputFilenameEl = document.getElementById("output-filename");
-
-    function updateCliPreview() {
-      const file = state.isSrtInput ? "midnight_train_4k.srt" : "midnight_train_4k.mkv";
-      const parts = ["subs-rs", file];
-      if (spokenLangEl.value !== "auto") {
-        parts.push("--lang", spokenLangEl.value);
-      }
-      if (outputModeEl.value === "whisper-en" && !state.isSrtInput) {
-        parts.push("--translate");
-      } else if (outputModeEl.value === "llm") {
-        parts.push("--to", targetLangEl.value);
-        if (llmModelEl.value) parts.push("--llm-model", llmModelEl.value);
-        if (shortenModelEl.value) parts.push("--shorten-model", shortenModelEl.value);
-        if (!shortenFlagEl.checked) parts.push("--no-shorten");
-        if (llmUrlEl.value.trim() && llmUrlEl.value.trim() !== "http://127.0.0.1:9931/v1") {
-          parts.push("--llm-url", llmUrlEl.value.trim());
-        }
-        if (llmKeyEl.value.trim()) parts.push("--llm-key", "••••");
-      }
-      const defaultMax = (outputModeEl.value === "llm" && (targetLangEl.value === "ja" || targetLangEl.value === "zh")) ? 22 : 42;
-      if (Number(maxCharsEl.value) !== defaultMax) {
-        parts.push("--max-chars", maxCharsEl.value);
-      }
-      if (outPathEl.value.trim()) {
-        parts.push("--out", outPathEl.value.trim());
-      }
-      if (cpuEl.checked && !state.isSrtInput) {
-        parts.push("--cpu");
-      }
-      cliPreviewEl.textContent = parts.join(" ");
-
-      const base = "midnight_train_4k";
-      if (outputModeEl.value === "llm") {
-        outputFilenameEl.textContent = `${base}.${targetLangEl.value}.srt`;
-      } else if (outputModeEl.value === "whisper-en") {
-        outputFilenameEl.textContent = `${base}.en.srt`;
-      } else {
-        outputFilenameEl.textContent = `${base}.srt`;
-      }
-
-      hwBadgeEl.textContent = cpuEl.checked
-        ? "CPU Mode • large-v3-turbo-q5_0"
-        : "CUDA GPU • large-v3-turbo-q5_0";
-    }
-
-    function renderCues() {
-      const q = state.query.trim().toLowerCase();
-      const filtered = SAMPLE_CUES.filter(c =>
-        !q ||
-        c.text.toLowerCase().includes(q) ||
-        c.source.toLowerCase().includes(q) ||
-        c.start.includes(q)
-      );
-
-      cueListEl.innerHTML = "";
-      if (filtered.length === 0) {
-        const empty = document.createElement("div");
-        empty.className = "rounded-md bg-light-surface-container-low border border-light-outline-variant p-gutter-xl text-center";
-        empty.innerHTML = `<p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">No subtitle cues match "${q}".</p>`;
-        cueListEl.appendChild(empty);
-        return;
-      }
-
-      filtered.forEach(cue => {
-        const maxLineLen = Math.max(...cue.text.split("\n").map(l => l.length));
-        const limit = Number(maxCharsEl.value) || 42;
-        const card = document.createElement("article");
-        card.className = "rounded-md bg-light-surface-container-lowest border border-light-outline-variant px-gutter-md py-3.5 flex items-start justify-between gap-gutter-md hover:border-light-outline transition-colors duration-state-change";
-        card.innerHTML = `
-          <div class="flex items-start gap-gutter-md min-w-0 flex-1">
-            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums pt-0.5 shrink-0">#${String(cue.index).padStart(3, "0")}</span>
-            <div class="flex flex-col gap-1.5 min-w-0 flex-1">
-              <div class="flex flex-wrap items-center gap-gutter-sm">
-                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface tabular-nums">${cue.start} --&gt; ${cue.end}</span>
-                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">(${cue.duration})</span>
-                ${cue.shortened ? `<span data-design-text-token="label-sm" class="px-2 py-0.5 rounded-full bg-light-surface-variant text-light-on-surface-variant font-label text-label-sm">Shortened</span>` : ""}
-              </div>
-              <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface whitespace-pre-line">${cue.text}</p>
-              ${state.showBilingual ? `<p data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">${cue.source}</p>` : ""}
-            </div>
-          </div>
-          <div class="flex items-center gap-gutter-sm shrink-0">
-            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant tabular-nums">${maxLineLen}/${limit}</span>
-            <button type="button" aria-label="Copy cue ${cue.index}" class="copy-cue-btn inline-flex items-center justify-center w-8 h-8 rounded bg-light-surface-container-low text-light-on-surface-variant border border-light-outline-variant hover:bg-light-surface-container hover:text-light-on-surface transition-colors duration-state-change">
-              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">content_copy</span>
-            </button>
-          </div>
-        `;
-        cueListEl.appendChild(card);
-      });
-    }
-
-    function setStage(stage) {
-      state.stage = stage;
-      document.querySelectorAll("[data-stage-btn]").forEach(btn => {
-        const active = btn.getAttribute("data-stage-btn") === stage;
-        btn.className = active
-          ? "px-2.5 py-1 rounded-sm font-label text-label-sm bg-light-surface-container-lowest text-light-on-surface transition-colors duration-state-change"
-          : "px-2.5 py-1 rounded-sm font-label text-label-sm text-light-on-surface-variant hover:text-light-on-surface transition-colors duration-state-change";
+    (function () {
+      // Collapsible sidebar cards & Advanced drawer
+      document.querySelectorAll('[data-collapse-trigger]').forEach(function (trigger) {
+        trigger.addEventListener('click', function () {
+          var targetId = trigger.getAttribute('data-collapse-trigger');
+          var target = document.getElementById(targetId);
+          var icon = trigger.querySelector('[data-collapse-icon]');
+          if (!target) return;
+          var isHidden = target.hasAttribute('hidden');
+          if (isHidden) {
+            target.removeAttribute('hidden');
+            if (icon) icon.style.transform = 'rotate(0deg)';
+          } else {
+            target.setAttribute('hidden', '');
+            if (icon) icon.style.transform = 'rotate(-90deg)';
+          }
+        });
       });
 
-      const badge = document.getElementById("pipeline-badge");
-      const label = document.getElementById("progress-label");
-      const pct = document.getElementById("progress-pct");
-      const bar = document.getElementById("progress-bar");
-      const runLabel = document.getElementById("run-btn-label");
-      const runIcon = document.getElementById("run-btn-icon");
-
-      if (stage === "ready") {
-        badge.textContent = "Ready";
-        badge.className = "px-2.5 py-0.5 rounded-full bg-light-surface-container-high text-light-on-surface font-label text-label-sm";
-        label.textContent = "Waiting to start";
-        pct.textContent = "0%";
-        bar.style.width = "0%";
-        bar.className = "h-full rounded-full bg-light-primary transition-all duration-surface-enter";
-        runLabel.textContent = "Generate subtitles";
-        runIcon.textContent = "play_arrow";
-      } else if (stage === "running") {
-        badge.textContent = "Transcribing";
-        badge.className = "px-2.5 py-0.5 rounded-full bg-light-surface-variant text-light-on-surface-variant font-label text-label-sm";
-        label.textContent = "Whisper on CUDA (1m 42s elapsed)";
-        pct.textContent = "64%";
-        bar.style.width = "64%";
-        bar.className = "h-full rounded-full bg-light-primary transition-all duration-surface-enter";
-        runLabel.textContent = "Cancel job";
-        runIcon.textContent = "stop";
-      } else {
-        badge.textContent = "Completed";
-        badge.className = "px-2.5 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container font-label text-label-sm";
-        label.textContent = "642 subtitles • source 'ja'";
-        pct.textContent = "100%";
-        bar.style.width = "100%";
-        bar.className = "h-full rounded-full bg-light-secondary transition-all duration-surface-enter";
-        runLabel.textContent = "Generate subtitles";
-        runIcon.textContent = "play_arrow";
-      }
-    }
-
-    // Event bindings
-    document.getElementById("advanced-toggle").addEventListener("click", () => {
-      const panel = document.getElementById("advanced-panel");
-      const btn = document.getElementById("advanced-toggle");
-      const chevron = document.getElementById("advanced-chevron");
-      const isHidden = panel.hasAttribute("hidden");
-      if (isHidden) {
-        panel.removeAttribute("hidden");
-        btn.setAttribute("aria-expanded", "true");
-        chevron.style.transform = "rotate(180deg)";
-      } else {
-        panel.setAttribute("hidden", "");
-        btn.setAttribute("aria-expanded", "false");
-        chevron.style.transform = "rotate(0deg)";
-      }
-    });
-
-    document.getElementById("swap-input-btn").addEventListener("click", (e) => {
-      state.isSrtInput = !state.isSrtInput;
-      const fn = document.getElementById("media-filename");
-      const meta = document.getElementById("media-meta");
-      const icon = document.getElementById("media-icon");
-      if (state.isSrtInput) {
-        fn.textContent = "midnight_train_4k.srt";
-        meta.textContent = "Existing .srt • Skips Whisper, runs LLM translate";
-        icon.textContent = "description";
-        e.currentTarget.querySelector("span").textContent = "Switch to video/audio";
-        outputModeEl.value = "llm";
-      } else {
-        fn.textContent = "midnight_train_4k.mkv";
-        meta.textContent = "48.2 min • 16 kHz mono decode • 2.4 GB";
-        icon.textContent = "movie";
-        e.currentTarget.querySelector("span").textContent = "Switch to .srt file";
-      }
-      updateCliPreview();
-    });
-
-    outputModeEl.addEventListener("change", () => {
-      const isLlm = outputModeEl.value === "llm";
-      targetLangRowEl.hidden = !isLlm;
-      llmConfigSectionEl.hidden = !isLlm;
-      updateCliPreview();
-    });
-
-    targetLangEl.addEventListener("change", () => {
-      maxCharsEl.value = (targetLangEl.value === "ja" || targetLangEl.value === "zh") ? 22 : 42;
-      updateCliPreview();
-      renderCues();
-    });
-
-    [spokenLangEl, llmModelEl, shortenModelEl, shortenFlagEl, maxCharsEl, cpuEl].forEach(el => {
-      el.addEventListener("change", () => {
-        updateCliPreview();
-        renderCues();
+      // Toggle switches
+      document.querySelectorAll('button[role="switch"]').forEach(function (sw) {
+        sw.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var checked = sw.getAttribute('aria-checked') === 'true';
+          var next = !checked;
+          sw.setAttribute('aria-checked', String(next));
+          var thumb = sw.querySelector('span');
+          if (next) {
+            sw.classList.remove('border-border-strong', 'bg-surface-muted');
+            sw.classList.add('border-indigo-accent', 'bg-primary');
+            if (thumb) {
+              thumb.classList.remove('translate-x-0', 'bg-on-surface-muted');
+              thumb.classList.add('translate-x-4', 'bg-on-primary');
+            }
+          } else {
+            sw.classList.remove('border-indigo-accent', 'bg-primary');
+            sw.classList.add('border-border-strong', 'bg-surface-muted');
+            if (thumb) {
+              thumb.classList.remove('translate-x-4', 'bg-on-primary');
+              thumb.classList.add('translate-x-0', 'bg-on-surface-muted');
+            }
+          }
+        });
       });
-    });
 
-    [llmUrlEl, llmKeyEl, outPathEl].forEach(el => {
-      el.addEventListener("input", () => updateCliPreview());
-    });
+      // Reading speed slider live readout
+      var slider = document.getElementById('reading-speed');
+      var sliderVal = document.getElementById('reading-speed-val');
+      if (slider && sliderVal) {
+        slider.addEventListener('input', function () {
+          var cps = parseFloat(slider.value).toFixed(1);
+          var charsPerLine = Math.round(parseFloat(slider.value) * 3);
+          sliderVal.textContent = cps + ' cps · ' + charsPerLine + ' chars/line';
+        });
+      }
 
-    document.getElementById("cue-search").addEventListener("input", (e) => {
-      state.query = e.target.value;
-      renderCues();
-    });
+      // View mode tabs (Side-by-Side | Translated Only | Source Only)
+      var tabs = document.querySelectorAll('[data-view-tab]');
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          var mode = tab.getAttribute('data-view-tab');
+          tabs.forEach(function (t) {
+            var active = t === tab;
+            t.setAttribute('aria-selected', String(active));
+            if (active) {
+              t.classList.add('bg-surface-elevated', 'text-on-surface-elevated', 'border', 'border-border-strong');
+              t.classList.remove('text-on-surface-muted');
+            } else {
+              t.classList.remove('bg-surface-elevated', 'text-on-surface-elevated', 'border', 'border-border-strong');
+              t.classList.add('text-on-surface-muted');
+            }
+          });
+          document.querySelectorAll('[data-col="source"]').forEach(function (el) {
+            if (mode === 'translated') el.setAttribute('hidden', '');
+            else el.removeAttribute('hidden');
+          });
+          document.querySelectorAll('[data-col="translated"]').forEach(function (el) {
+            if (mode === 'source') el.setAttribute('hidden', '');
+            else el.removeAttribute('hidden');
+          });
+        });
+      });
 
-    document.getElementById("toggle-bilingual").addEventListener("change", (e) => {
-      state.showBilingual = e.target.checked;
-      renderCues();
-    });
-
-    document.querySelectorAll("[data-stage-btn]").forEach(btn => {
-      btn.addEventListener("click", () => setStage(btn.getAttribute("data-stage-btn")));
-    });
-
-    document.getElementById("run-job-btn").addEventListener("click", () => {
-      setStage(state.stage === "running" ? "ready" : "running");
-    });
-
-    // Initial render
-    updateCliPreview();
-    renderCues();
-    setStage("done");
+      // Cue search filter
+      var searchInput = document.getElementById('cue-search');
+      var tbody = document.getElementById('cue-tbody');
+      if (searchInput && tbody) {
+        searchInput.addEventListener('input', function () {
+          var q = searchInput.value.trim().toLowerCase();
+          tbody.querySelectorAll('tr').forEach(function (row) {
+            var text = row.textContent.toLowerCase();
+            if (!q || text.indexOf(q) !== -1) row.removeAttribute('hidden');
+            else row.setAttribute('hidden', '');
+          });
+        });
+      }
+    })();
   </script>
 
 

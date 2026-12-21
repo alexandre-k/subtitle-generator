@@ -1,0 +1,349 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Export &amp; Format Options Modal — subs-rs Studio</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#0E1015',
+        'on-canvas': '#F1F5F9',
+        'surface': '#161922',
+        'on-surface': '#E2E8F0',
+        'surface-elevated': '#1D212D',
+        'on-surface-elevated': '#F8FAFC',
+        'surface-muted': '#12151C',
+        'on-surface-muted': '#94A3B8',
+        'border': '#262B38',
+        'border-strong': '#363D4F',
+        'primary': '#4F46E5',
+        'on-primary': '#FFFFFF',
+        'indigo-accent': '#6366F1',
+        'cyan-accent': '#22D3EE',
+        'on-cyan-accent': '#08121A',
+        'success': '#10B981',
+        'on-success': '#041B11',
+        'success-surface': '#0D2B22',
+        'on-success-surface': '#34D399',
+        'warning': '#F59E0B',
+        'on-warning': '#1F1300',
+        'warning-surface': '#2D210A',
+        'on-warning-surface': '#FBBF24',
+        'error': '#DC2626',
+        'on-error': '#FFFFFF',
+        'error-surface': '#2D1215',
+        'on-error-surface': '#F87171',
+        'outline': '#64748B',
+        'outline-variant': '#262B38',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'headline-md': ['15px', { lineHeight: '22px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.02em', fontWeight: '500' }],
+        'mono-md': ['12px', { lineHeight: '18px', letterSpacing: '-0.01em', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0em', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-canvas text-on-canvas font-body antialiased selection:bg-primary selection:text-on-primary">
+  <div class="min-h-[1024px] w-full bg-canvas flex items-center justify-center p-gutter-xl" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- MODAL CONTAINER -->
+    <div role="dialog" aria-modal="true" aria-labelledby="export-modal-title" class="w-full max-w-2xl rounded-lg bg-surface border border-border-strong overflow-hidden flex flex-col">
+
+      <!-- Modal Header -->
+      <header class="flex items-start justify-between gap-gutter-md px-gutter-xl py-gutter-lg border-b border-border bg-surface">
+        <div class="flex items-center gap-gutter-md">
+          <div class="flex items-center justify-center w-9 h-9 rounded bg-surface-elevated border border-border-strong text-cyan-accent shrink-0">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">ios_share</span>
+          </div>
+          <div class="flex flex-col gap-0.5">
+            <h1 id="export-modal-title" class="font-headline text-headline-lg text-on-canvas" data-design-text-token="headline-lg">Export &amp; Format Options</h1>
+            <p class="font-mono text-mono-sm tabular-nums text-on-surface-muted" data-design-text-token="mono-sm">The.Miser.1980.1080p.mp4 · 142 cues (00:01:44 – 00:10:00)</p>
+          </div>
+        </div>
+
+        <!-- COMPONENT: button-icon -->
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Close export modal" class="inline-flex items-center justify-center w-8 h-8 rounded-sm text-on-surface-muted hover:text-on-surface-elevated hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-accent transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">close</span>
+        </button>
+      </header>
+
+      <!-- Modal Body -->
+      <div class="p-gutter-xl flex flex-col gap-gutter-lg">
+
+        <!-- 1. Subtitle Format Grid -->
+        <section class="flex flex-col gap-gutter-sm" aria-label="Subtitle Format">
+          <span class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Container Format</span>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-gutter-sm">
+            <button type="button" data-format="srt" aria-pressed="true" class="flex flex-col items-start gap-gutter-xs p-gutter-md rounded bg-surface-elevated border border-indigo-accent text-left transition-colors duration-state-change">
+              <span class="font-mono text-mono-md text-cyan-accent" data-design-text-token="mono-md">.srt</span>
+              <span class="font-body text-body-sm text-on-surface-elevated" data-design-text-token="body-sm">SubRip</span>
+            </button>
+            <button type="button" data-format="ass" aria-pressed="false" class="flex flex-col items-start gap-gutter-xs p-gutter-md rounded bg-surface-muted border border-border hover:border-border-strong text-left transition-colors duration-state-change">
+              <span class="font-mono text-mono-md text-on-surface" data-design-text-token="mono-md">.ass</span>
+              <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Styled SSA</span>
+            </button>
+            <button type="button" data-format="vtt" aria-pressed="false" class="flex flex-col items-start gap-gutter-xs p-gutter-md rounded bg-surface-muted border border-border hover:border-border-strong text-left transition-colors duration-state-change">
+              <span class="font-mono text-mono-md text-on-surface" data-design-text-token="mono-md">.vtt</span>
+              <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">WebVTT</span>
+            </button>
+            <button type="button" data-format="txt" aria-pressed="false" class="flex flex-col items-start gap-gutter-xs p-gutter-md rounded bg-surface-muted border border-border hover:border-border-strong text-left transition-colors duration-state-change">
+              <span class="font-mono text-mono-md text-on-surface" data-design-text-token="mono-md">.txt</span>
+              <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Transcript</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 2. Track & Language Output -->
+        <section class="flex flex-col gap-gutter-sm" aria-label="Track Output">
+          <span class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Language Tracks</span>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-gutter-sm">
+            <button type="button" data-track="ja" aria-pressed="false" class="px-gutter-md py-gutter-sm rounded-sm bg-surface-muted border border-border hover:border-border-strong font-label text-label-md text-on-surface text-left transition-colors duration-state-change">
+              <span data-design-text-token="label-md">Translated (ja)</span>
+            </button>
+            <button type="button" data-track="ja-fr" aria-pressed="true" class="px-gutter-md py-gutter-sm rounded-sm bg-surface-elevated border border-indigo-accent font-label text-label-md text-on-surface-elevated text-left transition-colors duration-state-change">
+              <span data-design-text-token="label-md">Bilingual (ja + fr)</span>
+            </button>
+            <button type="button" data-track="fr" aria-pressed="false" class="px-gutter-md py-gutter-sm rounded-sm bg-surface-muted border border-border hover:border-border-strong font-label text-label-md text-on-surface text-left transition-colors duration-state-change">
+              <span data-design-text-token="label-md">Source Only (fr)</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 3. Encoding, Line Endings & Formatting Toggles -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="char-encoding" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Character Encoding</label>
+            <select id="char-encoding" class="w-full rounded-sm bg-surface-muted border border-border px-gutter-sm py-gutter-xs font-mono text-mono-sm text-on-surface focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+              <option value="utf8" selected>UTF-8 (No BOM · Standard)</option>
+              <option value="utf8bom">UTF-8 with BOM (Windows)</option>
+              <option value="sjis">Shift-JIS (Legacy JP)</option>
+            </select>
+          </div>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Line Endings</span>
+            <div class="grid grid-cols-2 p-0.5 rounded-sm bg-surface-muted border border-border">
+              <button type="button" data-eol="lf" aria-pressed="true" class="py-gutter-xs px-gutter-sm rounded-xs bg-surface-elevated border border-border-strong font-mono text-mono-sm text-cyan-accent">
+                <span data-design-text-token="mono-sm">LF (\n)</span>
+              </button>
+              <button type="button" data-eol="crlf" aria-pressed="false" class="py-gutter-xs px-gutter-sm rounded-xs font-mono text-mono-sm text-on-surface-muted hover:text-on-surface">
+                <span data-design-text-token="mono-sm">CRLF (\r\n)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-gutter-sm p-gutter-md rounded bg-surface-muted border border-border">
+          <!-- COMPONENT: toggle-label -->
+          <label data-component-id="toggle-label" data-component-type="toggle" data-component-variant="with-label" class="flex items-center justify-between gap-gutter-md cursor-pointer">
+            <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Include speaker dialogue dashes (- )</span>
+            <button type="button" role="switch" aria-checked="true" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-indigo-accent bg-primary p-0.5 transition-colors duration-state-change ease-state-change">
+              <span class="pointer-events-none inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary transition-transform duration-state-change ease-state-change"></span>
+            </button>
+          </label>
+
+          <label data-component-id="toggle-label" data-component-type="toggle" data-component-variant="with-label" class="flex items-center justify-between gap-gutter-md cursor-pointer pt-gutter-sm border-t border-border">
+            <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Include reading-speed metadata comments</span>
+            <button type="button" role="switch" aria-checked="false" class="relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border border-border-strong bg-surface p-0.5 transition-colors duration-state-change ease-state-change">
+              <span class="pointer-events-none inline-block h-3.5 w-3.5 translate-x-0 rounded-full bg-on-surface-muted transition-transform duration-state-change ease-state-change"></span>
+            </button>
+          </label>
+        </div>
+
+        <!-- 4. Output Filename -->
+        <div class="flex flex-col gap-gutter-xs">
+          <label for="output-filename" class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Output Filename</label>
+          <input id="output-filename" type="text" value="The.Miser.1980.1080p.ja-fr.srt" class="w-full rounded-sm bg-surface-muted border border-border px-gutter-md py-gutter-sm font-mono text-mono-md text-on-surface-elevated focus:border-cyan-accent focus:ring-1 focus:ring-cyan-accent">
+        </div>
+
+        <!-- 5. Live Output Preview -->
+        <div class="flex flex-col gap-gutter-xs">
+          <div class="flex items-center justify-between">
+            <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">Output Preview</span>
+            <span id="preview-badge" class="font-mono text-mono-sm text-cyan-accent" data-design-text-token="mono-sm">SubRip (.srt) · UTF-8</span>
+          </div>
+          <pre id="export-preview" class="p-gutter-md rounded bg-canvas border border-border font-mono text-mono-sm text-on-surface overflow-x-auto leading-relaxed">1
+00:01:44,825 --&gt; 00:01:47,510
+どうした、愛しいエリーゼ、なぜそんなに沈んでいるの？
+Et quoi, charmante Élise, vous devenez mélancolique...
+
+43
+00:03:39,068 --&gt; 00:03:41,560
+- なぜそんなに不安なの？
+- 何も恐れることはないわ</pre>
+        </div>
+
+      </div>
+
+      <!-- Modal Footer -->
+      <footer class="flex flex-wrap items-center justify-between gap-gutter-md px-gutter-xl py-gutter-md bg-surface-muted border-t border-border">
+        <span class="font-mono text-mono-sm tabular-nums text-on-surface-muted" data-design-text-token="mono-sm">142 cues · ~18.4 KB</span>
+        <div class="flex items-center gap-gutter-sm">
+          <!-- COMPONENT: button-secondary -->
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-surface-elevated text-on-surface-elevated border border-border-strong hover:bg-surface hover:border-outline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-accent transition-colors duration-state-change ease-state-change">
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Cancel</span>
+          </button>
+
+          <!-- COMPONENT: button-with-icon -->
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-primary text-on-primary border border-indigo-accent hover:bg-indigo-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-accent transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Save Subtitle File</span>
+          </button>
+        </div>
+      </footer>
+
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var currentFormat = 'srt';
+      var currentTrack = 'ja-fr';
+      var filenameInput = document.getElementById('output-filename');
+      var previewEl = document.getElementById('export-preview');
+      var badgeEl = document.getElementById('preview-badge');
+
+      function updatePreview() {
+        if (filenameInput) {
+          filenameInput.value = 'The.Miser.1980.1080p.' + currentTrack + '.' + currentFormat;
+        }
+        var labelMap = { srt: 'SubRip (.srt)', ass: 'SubStation Alpha (.ass)', vtt: 'WebVTT (.vtt)', txt: 'Plain Transcript (.txt)' };
+        if (badgeEl) badgeEl.textContent = labelMap[currentFormat] + ' · UTF-8';
+        if (!previewEl) return;
+
+        if (currentFormat === 'vtt') {
+          previewEl.textContent = 'WEBVTT\n\n00:01:44.825 --> 00:01:47.510\nどうした、愛しいエリーゼ、なぜそんなに沈んでいるの？\n\n00:03:39.068 --> 00:03:41.560\n- なぜそんなに不安なの？\n- 何も恐れることはないわ';
+        } else if (currentFormat === 'ass') {
+          previewEl.textContent = '[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:01:44.82,0:01:47.51,Default,どうした、愛しいエリーゼ、なぜそんなに沈んでいるの？\nDialogue: 0,0:03:39.06,0:03:41.56,Default,- なぜそんなに不安なの？\\N- 何も恐れることはないわ';
+        } else if (currentFormat === 'txt') {
+          previewEl.textContent = 'どうした、愛しいエリーゼ、なぜそんなに沈んでいるの？\n- なぜそんなに不安なの？\n- 何も恐れることはないわ';
+        } else {
+          previewEl.textContent = '1\n00:01:44,825 --> 00:01:47,510\nどうした、愛しいエリーゼ、なぜそんなに沈んでいるの？\nEt quoi, charmante Élise, vous devenez mélancolique...\n\n43\n00:03:39,068 --> 00:03:41,560\n- なぜそんなに不安なの？\n- 何も恐れることはないわ';
+        }
+      }
+
+      document.querySelectorAll('[data-format]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          currentFormat = btn.getAttribute('data-format');
+          document.querySelectorAll('[data-format]').forEach(function (b) {
+            var active = b === btn;
+            b.setAttribute('aria-pressed', String(active));
+            b.classList.toggle('bg-surface-elevated', active);
+            b.classList.toggle('border-indigo-accent', active);
+            b.classList.toggle('bg-surface-muted', !active);
+            b.classList.toggle('border-border', !active);
+          });
+          updatePreview();
+        });
+      });
+
+      document.querySelectorAll('[data-track]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          currentTrack = btn.getAttribute('data-track');
+          document.querySelectorAll('[data-track]').forEach(function (b) {
+            var active = b === btn;
+            b.setAttribute('aria-pressed', String(active));
+            b.classList.toggle('bg-surface-elevated', active);
+            b.classList.toggle('border-indigo-accent', active);
+            b.classList.toggle('text-on-surface-elevated', active);
+            b.classList.toggle('bg-surface-muted', !active);
+            b.classList.toggle('border-border', !active);
+            b.classList.toggle('text-on-surface', !active);
+          });
+          updatePreview();
+        });
+      });
+
+      document.querySelectorAll('button[role="switch"]').forEach(function (sw) {
+        sw.addEventListener('click', function () {
+          var next = sw.getAttribute('aria-checked') !== 'true';
+          sw.setAttribute('aria-checked', String(next));
+          var thumb = sw.querySelector('span');
+          sw.classList.toggle('border-indigo-accent', next);
+          sw.classList.toggle('bg-primary', next);
+          sw.classList.toggle('border-border-strong', !next);
+          sw.classList.toggle('bg-surface', !next);
+          if (thumb) {
+            thumb.classList.toggle('translate-x-4', next);
+            thumb.classList.toggle('bg-on-primary', next);
+            thumb.classList.toggle('translate-x-0', !next);
+            thumb.classList.toggle('bg-on-surface-muted', !next);
+          }
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

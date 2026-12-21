@@ -1,212 +1,153 @@
 ---
 name: "subs-rs Studio"
-description: "Warm, precise desktop studio system for GPU-accelerated Whisper transcription and LLM subtitle translation."
+description: "Dark studio editing design system for subs-rs, a local GPU-accelerated video subtitle generator and LLM translator."
 ---
 
 ## Overview
 
-subs-rs Studio is a native desktop utility for filmmakers, translators, and media editors turning video, audio, or existing `.srt` files into timed, readable subtitles. The interface pairs warm studio-paper neutrality with crisp technical hierarchy: generous breathing room, tabular monospace timestamps, and progressive disclosure that keeps everyday defaults upfront while tucking Whisper and `llama-swap` flags into an expandable drawer.
-
-The visual style blends **Minimalism** and **Soft Precision**: tonal surface layering instead of heavy drop shadows, subtle hairline borders, and high-contrast amber and teal accents that signal active processing and completion without visual noise.
+**subs-rs Studio** is a precision, dark-mode desktop workstation aesthetic inspired by modern non-linear video editors and developer utilities (Linear, DaVinci Resolve, Raycast). It pairs a deep charcoal canvas with elevated matte panels, crisp 1px structural borders, and restrained indigo and cyan accents so power users can monitor GPU/LLM pipelines and inspect bilingual SRT cues for hours without eye strain.
 
 ## Colors
 
-Warm studio paper (`#FBF9F6`) grounds the desktop window so long-running transcription sessions and dense `.srt` cue lists stay comfortable to read. Deep burnt amber (`primary`) drives primary actions like starting a job, while deep teal (`secondary`) marks completed pipeline stages and ready-to-save `.srt` outputs.
+The palette anchors on a deep charcoal canvas (`#0E1015`) and matte elevated panels (`#161922`) separated by crisp 1px borders (`#262B38`). Primary actions use a high-contrast indigo (`#4F46E5`) alongside the signature `#6366F1` indigo accent and `#22D3EE` cyan telemetry accent. Semantic status colors (emerald, amber, crimson) are reserved strictly for pipeline states, GPU/LLM health, and reading-speed thresholds.
 
 ```yaml
 colors:
-  success: "#15803D"
-  on-success: "#FFFFFF"
-  warning: "#B45309"
-  on-warning: "#FFFFFF"
-  light:
-    primary: "#903F00"
-    on-primary: "#FFFFFF"
-    primary-container: "#B45309"
-    on-primary-container: "#FFF1EB"
-    secondary: "#006A63"
-    on-secondary: "#FFFFFF"
-    secondary-container: "#99EFE5"
-    on-secondary-container: "#006F67"
-    tertiary: "#005998"
-    on-tertiary: "#FFFFFF"
-    tertiary-container: "#0072C0"
-    on-tertiary-container: "#EEF3FF"
-    error: "#BA1A1A"
-    on-error: "#FFFFFF"
-    error-container: "#FFDAD6"
-    on-error-container: "#93000A"
-    background: "#FBF9F6"
-    on-background: "#1B1C1A"
-    surface: "#FBF9F6"
-    surface-dim: "#DBDAD7"
-    surface-bright: "#FBF9F6"
-    surface-container-lowest: "#FFFFFF"
-    surface-container-low: "#F5F3F0"
-    surface-container: "#EFEEEB"
-    surface-container-high: "#EAE8E5"
-    surface-container-highest: "#E4E2DF"
-    on-surface: "#1B1C1A"
-    surface-variant: "#FADDCE"
-    on-surface-variant: "#564338"
-    outline: "#897267"
-    outline-variant: "#DDC1B3"
-    inverse-surface: "#30312F"
-    inverse-on-surface: "#F2F0ED"
-    inverse-primary: "#FFB68E"
-  dark:
-    primary: "#FFB68E"
-    on-primary: "#532200"
-    primary-container: "#B45309"
-    on-primary-container: "#FFF1EB"
-    secondary: "#80D5CB"
-    on-secondary: "#003733"
-    secondary-container: "#007068"
-    on-secondary-container: "#9AF0E5"
-    tertiary: "#9FCAFF"
-    on-tertiary: "#003259"
-    tertiary-container: "#0072C0"
-    on-tertiary-container: "#EEF3FF"
-    error: "#FFB4AB"
-    on-error: "#690005"
-    error-container: "#93000A"
-    on-error-container: "#FFDAD6"
-    background: "#131412"
-    on-background: "#E4E2DF"
-    surface: "#131412"
-    surface-dim: "#131412"
-    surface-bright: "#393938"
-    surface-container-lowest: "#0E0E0D"
-    surface-container-low: "#1B1C1A"
-    surface-container: "#1F201E"
-    surface-container-high: "#2A2A28"
-    surface-container-highest: "#343533"
-    on-surface: "#E4E2DF"
-    surface-variant: "#564338"
-    on-surface-variant: "#DDC1B3"
-    outline: "#A48C7F"
-    outline-variant: "#564338"
-    inverse-surface: "#E4E2DF"
-    inverse-on-surface: "#30312F"
-    inverse-primary: "#9B4500"
+  canvas: "#0E1015"
+  on-canvas: "#F1F5F9"
+  surface: "#161922"
+  on-surface: "#E2E8F0"
+  surface-elevated: "#1D212D"
+  on-surface-elevated: "#F8FAFC"
+  surface-muted: "#12151C"
+  on-surface-muted: "#94A3B8"
+  border: "#262B38"
+  border-strong: "#363D4F"
+  primary: "#4F46E5"
+  on-primary: "#FFFFFF"
+  indigo-accent: "#6366F1"
+  cyan-accent: "#22D3EE"
+  on-cyan-accent: "#08121A"
+  success: "#10B981"
+  on-success: "#041B11"
+  success-surface: "#0D2B22"
+  on-success-surface: "#34D399"
+  warning: "#F59E0B"
+  on-warning: "#1F1300"
+  warning-surface: "#2D210A"
+  on-warning-surface: "#FBBF24"
+  error: "#DC2626"
+  on-error: "#FFFFFF"
+  error-surface: "#2D1215"
+  on-error-surface: "#F87171"
+  outline: "#64748B"
+  outline-variant: "#262B38"
 ```
 
 ## Typography
 
-**Plus Jakarta Sans** anchors window titles and section headers with clean geometric clarity. **Instrument Sans** handles all form labels, controls, and subtitle cue text for effortless scanning. **Spline Sans Mono** renders `.srt` timecodes (`00:14:22,450 --> 00:14:25,100`), character-per-line counts, and CLI command previews with strict tabular alignment.
+**Inter** handles all UI chrome, configuration labels, and dialogue text with clean geometric legibility at compact sizes. **JetBrains Mono** with tabular numerals (`tabular-nums`) is used exclusively for SRT timestamps, cue indices, reading-speed telemetry (`cps`), model IDs, and hardware counters so columns align vertically.
 
 ```yaml
 typography:
-  display-lg:
-    fontFamily: "Plus Jakarta Sans"
-    fontSize: 36px
-    fontWeight: 700
-    lineHeight: 44px
-    letterSpacing: -0.5px
-  display-lg-mobile:
-    fontFamily: "Plus Jakarta Sans"
-    fontSize: 28px
-    fontWeight: 700
-    lineHeight: 34px
-    letterSpacing: -0.25px
   headline-lg:
-    fontFamily: "Plus Jakarta Sans"
-    fontSize: 24px
-    fontWeight: 700
-    lineHeight: 30px
-    letterSpacing: -0.25px
-  headline-md:
-    fontFamily: "Plus Jakarta Sans"
-    fontSize: 18px
+    fontFamily: "Inter"
+    fontSize: 20px
     fontWeight: 600
-    lineHeight: 24px
-    letterSpacing: -0.1px
-  title-md:
-    fontFamily: "Plus Jakarta Sans"
+    lineHeight: 28px
+    letterSpacing: -0.02em
+  headline-md:
+    fontFamily: "Inter"
     fontSize: 15px
     fontWeight: 600
-    lineHeight: 20px
-    letterSpacing: 0px
+    lineHeight: 22px
+    letterSpacing: -0.01em
+  title-sm:
+    fontFamily: "Inter"
+    fontSize: 13px
+    fontWeight: 600
+    lineHeight: 18px
+    letterSpacing: 0em
   body-md:
-    fontFamily: "Instrument Sans"
-    fontSize: 14px
-    fontWeight: 400
-    lineHeight: 21px
-    letterSpacing: 0px
-  body-sm:
-    fontFamily: "Instrument Sans"
+    fontFamily: "Inter"
     fontSize: 13px
     fontWeight: 400
-    lineHeight: 19px
-    letterSpacing: 0px
-  label-lg:
-    fontFamily: "Instrument Sans"
-    fontSize: 14px
-    fontWeight: 600
     lineHeight: 20px
-    letterSpacing: 0px
-  label-md:
-    fontFamily: "Instrument Sans"
+    letterSpacing: 0em
+  body-sm:
+    fontFamily: "Inter"
     fontSize: 12px
-    fontWeight: 600
-    lineHeight: 16px
-    letterSpacing: 0.2px
-  label-sm:
-    fontFamily: "Instrument Sans"
-    fontSize: 12px
-    fontWeight: 500
-    lineHeight: 14px
-    letterSpacing: 0.3px
-  mono-md:
-    fontFamily: "Spline Sans Mono"
+    fontWeight: 400
+    lineHeight: 18px
+    letterSpacing: 0em
+  label-lg:
+    fontFamily: "Inter"
     fontSize: 13px
     fontWeight: 500
     lineHeight: 18px
-    letterSpacing: 0px
-  mono-sm:
-    fontFamily: "Spline Sans Mono"
+    letterSpacing: 0em
+  label-md:
+    fontFamily: "Inter"
     fontSize: 12px
     fontWeight: 500
     lineHeight: 16px
-    letterSpacing: 0px
+    letterSpacing: 0.01em
+  label-sm:
+    fontFamily: "Inter"
+    fontSize: 12px
+    fontWeight: 500
+    lineHeight: 14px
+    letterSpacing: 0.02em
+  mono-md:
+    fontFamily: "JetBrains Mono"
+    fontSize: 12px
+    fontWeight: 500
+    lineHeight: 18px
+    letterSpacing: -0.01em
+  mono-sm:
+    fontFamily: "JetBrains Mono"
+    fontSize: 12px
+    fontWeight: 400
+    lineHeight: 16px
+    letterSpacing: 0em
 ```
 
 ## Layout & Spacing
 
-The desktop workspace uses a **two-column split workbench** inside a 1280px frame: a fixed-proportion left inspector rail (roughly 420px) for media selection, essential options, collapsible Advanced CLI settings, and live job progress, paired with a fluid right pane for the `.srt` cue preview and export bar. An 8px base grid (with a 4px micro-step) governs all padding and gaps.
+The desktop workstation uses a 3-zone CSS Grid shell: a fixed-height top utility header, a scrollable left configuration sidebar (`360px`–`380px` on desktop), and a flexible right workspace split vertically into the Pipeline Progress & Timing Bar above the Side-by-Side Subtitle Preview & Inspector. Spacing follows a strict `4px` base step so dense controls remain airy and scannable.
 
 ```yaml
 spacing:
   gutter-xs: 4px
   gutter-sm: 8px
-  gutter-md: 16px
-  gutter-lg: 24px
-  gutter-xl: 32px
-  section: 48px
-  page-margin: 24px
+  gutter-md: 12px
+  gutter-lg: 16px
+  gutter-xl: 24px
+  section: 32px
+  page-margin: 16px
 ```
 
 ## Elevation & Depth
 
-Hierarchy relies on **tonal surface layering** (`surface` → `surface-container-low` → `surface-container-lowest`) paired with subtle `outline-variant` hairline borders. Cards and panels avoid heavy drop shadows; only floating popovers or active primary buttons use a restrained ambient lift.
+Hierarchy relies on **tonal matte layers paired with 1px structural borders** (`#262B38`) rather than heavy drop shadows. The base canvas (`#0E1015`) recedes behind matte panel cards (`#161922`), while interactive inputs, active tabs, and hovered rows step up to `#1D212D`. No glassmorphism or neon glow blobs are used.
 
 ## Shapes
 
-**Soft Precision** keeps the desktop tool approachable yet exact: 12px outer card corners, 8px inner controls and buttons, and pill-shaped (`9999px`) status badges and stage chips. Nested elements step down their radius by the container padding.
+Corners are crisp and technical: `6px` (`sm`) for inputs, pills, and compact controls; `8px` (`DEFAULT`) for buttons and chips; `10px` (`md`) for collapsible configuration cards and workspace panels; and `9999px` (`full`) for status dots, toggles, and telemetry badges.
 
 ```yaml
 rounded:
-  sm: 4px
+  xs: 4px
+  sm: 6px
   DEFAULT: 8px
-  md: 12px
-  lg: 16px
-  xl: 24px
+  md: 10px
+  lg: 12px
   full: 9999px
 ```
 
 ## Motion & Micro-interaction
 
-Motion is crisp and functional. Button presses and toggle switches respond within 100ms, while the Advanced CLI drawer and stage transitions decelerate smoothly over 220ms. Progress bars animate deterministically with real percentage updates; nothing pulses or loops purely for decoration.
+Interactions are immediate and mechanical. Button presses, toggle switches, and row hover highlights resolve in `100ms`, while collapsible drawers and tab transitions settle in `180ms` with a crisp ease-out curve. No decorative looping animations are used.
 
 ```yaml
 motion:
@@ -215,21 +156,18 @@ motion:
     delay: 0ms
     timingFunction: ease-out
   surface-enter:
-    duration: 220ms
+    duration: 180ms
     delay: 0ms
     timingFunction: cubic-bezier(0.2, 0, 0, 1)
   surface-exit:
-    duration: 150ms
+    duration: 120ms
     delay: 0ms
     timingFunction: cubic-bezier(0.3, 0, 1, 1)
 ```
 
 ## Voice & Content Strategy
 
-- **Tone of voice:** Direct, technical, unhurried. Name exact tools and outputs (`ffmpeg`, `Whisper`, `llama-swap`, `.srt`) without marketing fluff.
-- **Capitalisation:** Sentence case for all headings, labels, buttons, and menu items (`Generate subtitles`, `Advanced CLI options`).
-- **Button and action labels:** Verb + outcome (`Generate subtitles`, `Open .srt folder`, `Copy cue`).
-- **Numbers and timecodes:** Always use tabular monospace (`00:14:22,450`, `22 chars/line`, `18.4x real time`).
+Copy is technical, concise, and direct. Labels use sentence case or clean title case for section headers, with verb-led primary actions ("Generate Subtitles", "Export .srt"). Hardware telemetry, model identifiers, and timestamps are always rendered in `JetBrains Mono` with `tabular-nums` and exact units (`0.8s`, `42x RT`, `5.4 cps`, `18 chars/line`).
 
 ## Components
 
@@ -239,5 +177,5 @@ Component implementations live as individual HTML sticker sheet files in
 
 - **Button** → `@components/button.html` — `button-primary`, `button-icon`, `button-with-icon`
 - **Card** → `@components/card.html` — `card-elevated`, `card-action`, `card-interactive`, `card-interactive-2`
-- **Input Field** → `@components/input-field.html` — `input-field-text`, `input-field-icon`
-- **Select** → `@components/select.html` — `select-native`, `select-custom`
+- **Table** → `@components/table.html` — `table-standard`, `table-interactive`, `table-selectable`
+- **Toggle** → `@components/toggle.html` — `toggle-standard`, `toggle-label`, `toggle-description`
