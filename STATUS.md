@@ -14,6 +14,7 @@ LLM handoff snapshot for `subs-rs` (keep `ARCHITECTURE.md` + `STATUS.md` < 200 l
 - v2 number/turn baseline in `src/main.rs`: `char::is_whitespace` (`\u{202F}`), `merge_split_numbers`, `find_suspicious_zero_cues` warning, abbreviation/ellipsis-aware sentence detection, `--cue-gap 0.45`, `--turn-gap 0.25`, `--no-speaker-dashes`.
 - Multilingual RTTM diarization (`--diarize-rttm`, `--speaker-labels`, `parse_rttm`, `assign_speakers`, `build_cues_with_turns`) shared consistently across Pass 1 and Pass 2, plus `scripts/diarize_rttm.sh` (`pyannote.audio` and `sherpa-onnx` placeholder).
 - `.srt` input mode (`subs-rs movie.srt --to ja`) skipping Whisper.
+- Partial time-range selection (`--start`/`--from`, `--duration`, `--end`) across media, RTTM diarization, and `.srt` translation, keeping `.srt` timestamps synced to the original media timeline.
 - `llama-swap` OpenAI-compatible translation (`--to <lang>`) with model auto-pick, aliases, `HyMt`/`PlamoTranslate`/`Chat` routing, Qwen `:fast` thinking suppression, span-based `group_budgets`, tightened `split_translated_group` (`max_chars` / `4.0s`), retry whenever `candidate > budget`, and preserved dashed turns + `[S<n>]` labels.
 - VRAM handoff: Whisper context/state drop before calling `llama-swap`, and source `<stem>.srt` is saved first.
 - End-to-end & per-step timing (`TimedStep`, `fmt_dur`, `SUBS_RS_LAUNCH_NS`, `setup.sh`).

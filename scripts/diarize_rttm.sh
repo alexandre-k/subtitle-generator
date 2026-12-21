@@ -5,6 +5,8 @@
 # Usage:
 #   ./scripts/diarize_rttm.sh movie.mp4
 #   ./scripts/diarize_rttm.sh movie.mkv --audio-stream 1 --backend pyannote --min-speakers 2 --max-speakers 8
+#   ./scripts/diarize_rttm.sh movie.mp4 --duration 10m
+#   ./scripts/diarize_rttm.sh movie.mp4 --start 25:00 --duration 10m
 #   ./scripts/diarize_rttm.sh movie.mp4 --backend sherpa-onnx --model-dir /path/to/sherpa-diar-models
 set -euo pipefail
 
@@ -18,6 +20,9 @@ generate a standard RTTM diarization file for `subs-rs --diarize-rttm <file.rttm
 Options:
   -o, --out <PATH>          Output RTTM path (default: <media_stem>.rttm next to input)
   --audio-stream <IDX>      Audio track index (ffmpeg -map 0:a:<IDX>) to match subs-rs
+  --start, --from <TIME>    Start timestamp (e.g. 10:00, 01:15:30, 10m, 600); RTTM times stay media-synced
+  --duration <TIME>         Duration to diarize from --start (e.g. 10m, 10:00, 600; conflicts with --end)
+  --end <TIME>              End timestamp (e.g. 20:00, 01:25:30, 20m; conflicts with --duration)
   --backend <NAME>          pyannote (default) or sherpa-onnx
   --min-speakers <N>        Optional minimum speaker hint (reduces music/SFX drift)
   --max-speakers <N>        Optional maximum speaker hint (reduces fragmentation)
@@ -35,9 +40,90 @@ Backends:
 EOF
 }
 
+parse_time_secs() {
+  awk -v raw="$1" '
+    function fail(msg) {
+      print "diarize_rttm.sh: invalid time \"" raw "\": " msg > "/dev/stderr"
+      exit 1
+    }
+    BEGIN {
+      s = raw
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", s)
+      if (s == "") fail("empty value")
+      if (substr(s, 1, 1) == "-") fail("cannot be negative")
+
+      if (index(s, ":") > 0) {
+        norm = s
+        gsub(/,/, ".", norm)
+        n = split(norm, parts, ":")
+        if (n == 2) {
+          if (parts[1] !~ /^[0-9]+$/) fail("invalid minutes")
+          if (parts[2] !~ /^[0-9]+(\.[0-9]+)?$/) fail("invalid seconds")
+          sec = parts[2] + 0
+          if (sec >= 60) fail("seconds must be in [0, 60)")
+          printf "%.3f\n", (parts[1] + 0) * 60 + sec
+          exit 0
+        } else if (n == 3) {
+          if (parts[1] !~ /^[0-9]+$/) fail("invalid hours")
+          if (parts[2] !~ /^[0-9]+$/) fail("invalid minutes")
+          if (parts[3] !~ /^[0-9]+(\.[0-9]+)?$/) fail("invalid seconds")
+          m = parts[2] + 0
+          sec = parts[3] + 0
+          if (m >= 60) fail("minutes must be in [0, 60)")
+          if (sec >= 60) fail("seconds must be in [0, 60)")
+          printf "%.3f\n", (parts[1] + 0) * 3600 + m * 60 + sec
+          exit 0
+        } else {
+          fail("expected MM:SS, HH:MM:SS, seconds, or units like 10m")
+        }
+      }
+
+      if (s ~ /^[0-9]+(\.[0-9]+)?$/) {
+        printf "%.3f\n", s + 0
+        exit 0
+      }
+
+      rest = s
+      total = 0
+      any = 0
+      while (rest != "") {
+        sub(/^[[:space:]]+/, "", rest)
+        if (rest == "") break
+        if (!match(rest, /^[0-9]+(\.[0-9]+)?/)) fail("expected number with unit (h, m, s, ms)")
+        num = substr(rest, RSTART, RLENGTH) + 0
+        rest = substr(rest, RLENGTH + 1)
+        sub(/^[[:space:]]+/, "", rest)
+        if (!match(rest, /^[A-Za-z]+/)) fail("missing unit (expected h, m, s, or ms)")
+        unit = tolower(substr(rest, RSTART, RLENGTH))
+        rest = substr(rest, RLENGTH + 1)
+        if (unit ~ /^(h|hr|hrs|hour|hours)$/) {
+          bucket = "h"; mult = 3600
+        } else if (unit ~ /^(m|min|mins|minute|minutes)$/) {
+          bucket = "m"; mult = 60
+        } else if (unit ~ /^(s|sec|secs|second|seconds)$/) {
+          bucket = "s"; mult = 1
+        } else if (unit ~ /^(ms|msec|msecs)$/) {
+          bucket = "ms"; mult = 0.001
+        } else {
+          fail("unknown unit " unit)
+        }
+        if (seen[bucket]) fail("duplicate unit " unit)
+        seen[bucket] = 1
+        total += num * mult
+        any = 1
+      }
+      if (!any) fail("empty value")
+      printf "%.3f\n", total
+    }
+  '
+}
+
 MEDIA=""
 OUT=""
 AUDIO_STREAM=""
+START_RAW=""
+DURATION_RAW=""
+END_RAW=""
 BACKEND="pyannote"
 MIN_SPEAKERS=""
 MAX_SPEAKERS=""
@@ -57,6 +143,18 @@ while (( $# > 0 )); do
       ;;
     --audio-stream)
       AUDIO_STREAM="${2:?missing value for $1}"
+      shift 2
+      ;;
+    --start|--from)
+      START_RAW="${2:?missing value for $1}"
+      shift 2
+      ;;
+    --duration)
+      DURATION_RAW="${2:?missing value for $1}"
+      shift 2
+      ;;
+    --end)
+      END_RAW="${2:?missing value for $1}"
       shift 2
       ;;
     --backend)
@@ -109,6 +207,37 @@ if [[ ! -f "$MEDIA" ]]; then
   exit 1
 fi
 
+if [[ -n "$DURATION_RAW" && -n "$END_RAW" ]]; then
+  echo "diarize_rttm.sh: --duration and --end cannot be used together" >&2
+  exit 1
+fi
+
+START_SECS="0.000"
+if [[ -n "$START_RAW" ]]; then
+  START_SECS="$(parse_time_secs "$START_RAW")"
+fi
+
+DURATION_SECS=""
+if [[ -n "$DURATION_RAW" ]]; then
+  DURATION_SECS="$(parse_time_secs "$DURATION_RAW")"
+  if ! awk -v d="$DURATION_SECS" 'BEGIN { exit !(d > 0) }'; then
+    echo "diarize_rttm.sh: --duration must be greater than 0" >&2
+    exit 1
+  fi
+elif [[ -n "$END_RAW" ]]; then
+  END_SECS="$(parse_time_secs "$END_RAW")"
+  if ! awk -v s="$START_SECS" -v e="$END_SECS" 'BEGIN { exit !(e > s) }'; then
+    echo "diarize_rttm.sh: --end ($END_RAW) must be greater than --start (${START_RAW:-0})" >&2
+    exit 1
+  fi
+  DURATION_SECS="$(awk -v s="$START_SECS" -v e="$END_SECS" 'BEGIN { printf "%.3f\n", e - s }')"
+fi
+
+HAS_START=0
+if awk -v s="$START_SECS" 'BEGIN { exit !(s > 0) }'; then
+  HAS_START=1
+fi
+
 STEM="${MEDIA%.*}"
 if [[ -z "$OUT" ]]; then
   OUT="${STEM}.rttm"
@@ -123,9 +252,16 @@ else
 fi
 
 echo "==> Extracting 16 kHz mono WAV with ffmpeg ..."
-FFMPEG_ARGS=(-nostdin -loglevel error -y -i "$MEDIA")
+FFMPEG_ARGS=(-nostdin -loglevel error -y)
+if (( HAS_START )); then
+  FFMPEG_ARGS+=(-ss "$START_SECS")
+fi
+FFMPEG_ARGS+=(-i "$MEDIA")
 if [[ -n "$AUDIO_STREAM" ]]; then
   FFMPEG_ARGS+=(-map "0:a:${AUDIO_STREAM}")
+fi
+if [[ -n "$DURATION_SECS" ]]; then
+  FFMPEG_ARGS+=(-t "$DURATION_SECS")
 fi
 FFMPEG_ARGS+=(-vn -ac 1 -ar 16000 -c:a pcm_s16le "$WAV")
 ffmpeg "${FFMPEG_ARGS[@]}"
@@ -268,5 +404,16 @@ PY
     exit 1
     ;;
 esac
+
+if (( HAS_START )) && [[ -f "$OUT" ]]; then
+  SHIFTED_OUT="${OUT}.shifted.tmp"
+  awk -v off="$START_SECS" '
+    $1 == "SPEAKER" && NF >= 8 {
+      $4 = sprintf("%.3f", $4 + off)
+    }
+    { print }
+  ' "$OUT" > "$SHIFTED_OUT"
+  mv "$SHIFTED_OUT" "$OUT"
+fi
 
 echo "==> Wrote RTTM: $OUT"

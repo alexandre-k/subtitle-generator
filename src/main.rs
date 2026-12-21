@@ -4,6 +4,8 @@
 //!   subs-rs movie.mkv                         -> movie.srt (language detected)
 //!   subs-rs movie.mkv --lang ja --max-chars 22
 //!   subs-rs movie.mkv --lang en --audio-stream 0 --normalize-audio
+//!   subs-rs movie.mkv --duration 10m          -> first 10 minutes
+//!   subs-rs movie.mkv --start 25:00 --duration 10m
 //!   subs-rs movie.mkv --translate             -> movie.en.srt (English from any language)
 //!   subs-rs movie.mkv --to ja                 -> movie.srt + movie.ja.srt (via llama-swap)
 //!   subs-rs movie.srt --to ja --llm-model plamo3-8b
@@ -98,6 +100,15 @@ struct Args {
     /// Audio track index in multi-track containers (ffmpeg -map 0:a:<index>)
     #[arg(long)]
     audio_stream: Option<usize>,
+    /// Start timestamp in the media or .srt (e.g. 10:00, 01:15:30, 10m, 600)
+    #[arg(long, visible_alias = "from", value_name = "TIME")]
+    start: Option<String>,
+    /// Duration to process from --start (or from 00:00; e.g. 10m, 10:00, 600)
+    #[arg(long, conflicts_with = "end", value_name = "TIME")]
+    duration: Option<String>,
+    /// End timestamp in the media or .srt (e.g. 20:00, 01:25:30, 20m)
+    #[arg(long, conflicts_with = "duration", value_name = "TIME")]
+    end: Option<String>,
     /// Apply gentle dynamic audio normalization in ffmpeg for quiet movie dialogue
     #[arg(long)]
     normalize_audio: bool,
@@ -246,16 +257,290 @@ struct RescueConfig<'a> {
     diar_segs: Option<&'a [(f64, f64, String)]>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TimeRange {
+    pub start: f64,
+    pub duration: Option<f64>,
+}
+
+impl TimeRange {
+    pub fn is_active(&self) -> bool {
+        self.start > 0.0 || self.duration.is_some()
+    }
+
+    pub fn end(&self) -> Option<f64> {
+        self.duration.map(|d| self.start + d)
+    }
+
+    pub fn fmt_window(&self) -> String {
+        match self.end() {
+            Some(end) => format!("{} .. {}", ts(self.start), ts(end)),
+            None => format!("{} .. end", ts(self.start)),
+        }
+    }
+}
+
+fn parse_unit_time(s: &str) -> Result<f64, String> {
+    let bytes = s.as_bytes();
+    let mut idx = 0usize;
+    let mut total = 0.0f64;
+    let mut seen_buckets = [false; 4];
+    let mut any_component = false;
+
+    while idx < bytes.len() {
+        while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+            idx += 1;
+        }
+        if idx >= bytes.len() {
+            break;
+        }
+
+        let num_start = idx;
+        let mut digits = 0usize;
+        let mut dots = 0usize;
+        while idx < bytes.len() {
+            let b = bytes[idx];
+            if b.is_ascii_digit() {
+                digits += 1;
+                idx += 1;
+            } else if b == b'.' && dots == 0 {
+                dots += 1;
+                idx += 1;
+            } else {
+                break;
+            }
+        }
+        if digits == 0 {
+            return Err(format!("invalid time '{s}'"));
+        }
+        let num_str = &s[num_start..idx];
+        let val: f64 = num_str
+            .parse()
+            .map_err(|_| format!("invalid number '{num_str}' in time '{s}'"))?;
+        if !val.is_finite() || val < 0.0 {
+            return Err(format!("invalid number '{num_str}' in time '{s}'"));
+        }
+
+        while idx < bytes.len() && bytes[idx].is_ascii_whitespace() {
+            idx += 1;
+        }
+        let unit_start = idx;
+        while idx < bytes.len() && bytes[idx].is_ascii_alphabetic() {
+            idx += 1;
+        }
+        if unit_start == idx {
+            return Err(format!(
+                "missing unit after '{num_str}' in time '{s}' (expected h, m, s, or ms)"
+            ));
+        }
+        let unit = s[unit_start..idx].to_ascii_lowercase();
+        let (bucket, mult) = match unit.as_str() {
+            "h" | "hr" | "hrs" | "hour" | "hours" => (0, 3600.0),
+            "m" | "min" | "mins" | "minute" | "minutes" => (1, 60.0),
+            "s" | "sec" | "secs" | "second" | "seconds" => (2, 1.0),
+            "ms" | "msec" | "msecs" => (3, 0.001),
+            _ => {
+                return Err(format!(
+                    "unknown unit '{unit}' in time '{s}' (expected h, m, s, or ms)"
+                ));
+            }
+        };
+        if seen_buckets[bucket] {
+            return Err(format!("duplicate unit '{unit}' in time '{s}'"));
+        }
+        seen_buckets[bucket] = true;
+        total += val * mult;
+        any_component = true;
+    }
+
+    if !any_component || !total.is_finite() || total < 0.0 {
+        return Err(format!("invalid time '{s}'"));
+    }
+    Ok(total)
+}
+
+/// Parse a timestamp or duration string such as `600`, `10:00`, `01:15:30.5`, `10m`, `1h30m`, or `500ms`.
+pub fn parse_time_spec(raw: &str) -> Result<f64, String> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Err("time value cannot be empty".into());
+    }
+    if s.starts_with('-') {
+        return Err(format!("time value cannot be negative: '{s}'"));
+    }
+    if s.contains(':') {
+        let normalized = s.replace(',', ".");
+        let parts: Vec<&str> = normalized.split(':').collect();
+        return match parts.as_slice() {
+            [mm, ss] => {
+                let m: u64 = mm
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("invalid minutes '{mm}' in time '{s}'"))?;
+                let sec: f64 = ss
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("invalid seconds '{ss}' in time '{s}'"))?;
+                if !sec.is_finite() || !(0.0..60.0).contains(&sec) {
+                    return Err(format!("seconds must be in [0, 60) in time '{s}'"));
+                }
+                Ok(m as f64 * 60.0 + sec)
+            }
+            [hh, mm, ss] => {
+                let h: u64 = hh
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("invalid hours '{hh}' in time '{s}'"))?;
+                let m: u64 = mm
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("invalid minutes '{mm}' in time '{s}'"))?;
+                if m >= 60 {
+                    return Err(format!("minutes must be in [0, 60) in time '{s}'"));
+                }
+                let sec: f64 = ss
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("invalid seconds '{ss}' in time '{s}'"))?;
+                if !sec.is_finite() || !(0.0..60.0).contains(&sec) {
+                    return Err(format!("seconds must be in [0, 60) in time '{s}'"));
+                }
+                Ok(h as f64 * 3600.0 + m as f64 * 60.0 + sec)
+            }
+            _ => Err(format!(
+                "invalid time '{s}' (expected MM:SS, HH:MM:SS, seconds, or units like 10m)"
+            )),
+        };
+    }
+    if let Ok(val) = s.parse::<f64>() {
+        if val.is_finite() && val >= 0.0 {
+            return Ok(val);
+        }
+        return Err(format!("invalid time '{s}'"));
+    }
+    parse_unit_time(s)
+}
+
+pub fn resolve_time_range(
+    start: Option<&str>,
+    duration: Option<&str>,
+    end: Option<&str>,
+) -> Result<TimeRange, String> {
+    if duration.is_some() && end.is_some() {
+        return Err("--duration and --end cannot be used together".into());
+    }
+    let start_secs = match start {
+        Some(s) => parse_time_spec(s).map_err(|e| format!("invalid --start: {e}"))?,
+        None => 0.0,
+    };
+    let dur = if let Some(d) = duration {
+        let v = parse_time_spec(d).map_err(|e| format!("invalid --duration: {e}"))?;
+        if v <= 0.0 {
+            return Err("--duration must be greater than 0".into());
+        }
+        Some(v)
+    } else if let Some(e) = end {
+        let end_secs = parse_time_spec(e).map_err(|err| format!("invalid --end: {err}"))?;
+        if end_secs <= start_secs {
+            return Err(format!(
+                "--end ({}) must be greater than --start ({})",
+                ts(end_secs),
+                ts(start_secs)
+            ));
+        }
+        Some(end_secs - start_secs)
+    } else {
+        None
+    };
+    Ok(TimeRange {
+        start: start_secs,
+        duration: dur,
+    })
+}
+
+/// Filter and shift RTTM speaker segments into slice-relative `[0, slice_dur]` coordinates.
+/// Keeps segments overlapping `[(start_offset - 0.5).max(0.0), start_offset + slice_dur + 0.5]`
+/// to match `assign_speakers`'s `0.5s` midpoint drift fallback.
+pub fn slice_rttm_segments(
+    segs: &[(f64, f64, String)],
+    start_offset: f64,
+    slice_dur: f64,
+) -> Vec<(f64, f64, String)> {
+    let win_lo = (start_offset - 0.5).max(0.0);
+    let win_hi = start_offset + slice_dur + 0.5;
+    segs.iter()
+        .filter(|(ss, se, _)| *se > win_lo && *ss < win_hi)
+        .map(|(ss, se, spk)| {
+            let ns = (*ss - start_offset).max(-0.5);
+            let ne = (*se - start_offset).min(slice_dur + 0.5);
+            (ns, ne, spk.clone())
+        })
+        .collect()
+}
+
+/// Clamp trailing cue ends to `slice_dur` (when a duration/end was requested) and shift
+/// slice-relative timestamps back onto the original media timeline.
+pub fn finalize_slice_cues(cues: &mut Vec<(f64, f64, String)>, range: TimeRange, slice_dur: f64) {
+    if range.duration.is_some() && slice_dur > 0.0 {
+        cues.retain(|(s, _, _)| *s < slice_dur);
+        for (s, e, _) in cues.iter_mut() {
+            *e = e.min(slice_dur).max(*s + 0.05_f64.min(slice_dur - *s));
+        }
+    }
+    if range.start > 0.0 {
+        for (s, e, _) in cues.iter_mut() {
+            *s += range.start;
+            *e += range.start;
+        }
+    }
+}
+
+/// Filter `.srt` cues to `range`, keeping interior cues and straddling cues with `>= 0.25s`
+/// overlap past `range.start`, clamping cue boundaries to `[start, end]`.
+pub fn filter_cues_by_range(
+    cues: Vec<(f64, f64, String)>,
+    range: TimeRange,
+) -> Vec<(f64, f64, String)> {
+    if !range.is_active() {
+        return cues;
+    }
+    let lo = range.start;
+    let hi = range.end().unwrap_or(f64::INFINITY);
+    cues.into_iter()
+        .filter_map(|(s, e, text)| {
+            if s < hi && e > lo && (s >= lo || (e.min(hi) - lo) >= 0.25) {
+                let ns = s.max(lo);
+                let ne = e.min(hi);
+                if ne > ns {
+                    Some((ns, ne, text))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 /// Decode any media to 16 kHz mono f32 samples with ffmpeg (what Whisper expects).
 fn load_audio(
     path: &Path,
     audio_stream: Option<usize>,
     normalize_audio: bool,
+    range: TimeRange,
 ) -> Result<Vec<f32>, String> {
     let mut cmd = Command::new("ffmpeg");
-    cmd.args(["-nostdin", "-loglevel", "error", "-i"]).arg(path);
+    cmd.args(["-nostdin", "-loglevel", "error"]);
+    if range.start > 0.0 {
+        cmd.args(["-ss", &format!("{:.3}", range.start)]);
+    }
+    cmd.arg("-i").arg(path);
     if let Some(idx) = audio_stream {
         cmd.args(["-map", &format!("0:a:{idx}")]);
+    }
+    if let Some(dur) = range.duration {
+        cmd.args(["-t", &format!("{:.3}", dur)]);
     }
     cmd.args(["-vn", "-ac", "1", "-ar", "16000"]);
     if normalize_audio {
@@ -275,7 +560,20 @@ fn load_audio(
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     let status = child.wait().map_err(|e| e.to_string())?;
-    if !status.success() || bytes.is_empty() {
+    if !status.success() {
+        return Err(format!(
+            "ffmpeg could not read the audio of {}",
+            path.display()
+        ));
+    }
+    if bytes.is_empty() {
+        if range.start > 0.0 {
+            return Err(format!(
+                "no audio decoded from {} starting at {} (check that --start is within the media duration)",
+                path.display(),
+                ts(range.start)
+            ));
+        }
         return Err(format!(
             "ffmpeg could not read the audio of {}",
             path.display()
@@ -1275,6 +1573,8 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
         );
     }
 
+    let range = resolve_time_range(a.start.as_deref(), a.duration.as_deref(), a.end.as_deref())?;
+
     // Validate external RTTM diarization file early before spending time decoding audio or loading Whisper.
     let diar_segs: Option<Vec<(f64, f64, String)>> = if let Some(ref rttm_path) = a.diarize_rttm {
         let content = std::fs::read_to_string(rttm_path).map_err(|e| {
@@ -1314,13 +1614,27 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
         eprintln!("Reading subtitles from {} ...", a.media.display());
         let raw = std::fs::read_to_string(&a.media)
             .map_err(|e| format!("could not read {}: {e}", a.media.display()))?;
-        let cues = translate::parse_srt(&raw)?;
+        let parsed = translate::parse_srt(&raw)?;
+        let total_cues = parsed.len();
+        let cues = filter_cues_by_range(parsed, range);
         let read_secs = t_read.elapsed().as_secs_f64();
-        eprintln!("  Loaded {} cues in {}", cues.len(), fmt_dur(read_secs));
+        let detail = if range.is_active() {
+            eprintln!(
+                "  Selected {} / {} cues in {} ({})",
+                cues.len(),
+                total_cues,
+                fmt_dur(read_secs),
+                range.fmt_window()
+            );
+            format!("{}/{} cues", cues.len(), total_cues)
+        } else {
+            eprintln!("  Loaded {} cues in {}", cues.len(), fmt_dur(read_secs));
+            format!("{} cues", cues.len())
+        };
         steps.push(TimedStep {
             name: "Reading SRT",
             secs: read_secs,
-            detail: format!("{} cues", cues.len()),
+            detail,
         });
         let src = if a.lang != "auto" {
             Some(a.lang.clone())
@@ -1354,8 +1668,12 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             .into_owned();
 
         let t_audio = Instant::now();
-        eprintln!("Reading audio with ffmpeg ...");
-        let audio = load_audio(&a.media, a.audio_stream, a.normalize_audio)?;
+        if range.is_active() {
+            eprintln!("Reading audio with ffmpeg ({}) ...", range.fmt_window());
+        } else {
+            eprintln!("Reading audio with ffmpeg ...");
+        }
+        let audio = load_audio(&a.media, a.audio_stream, a.normalize_audio, range)?;
         let _ = write_wav_mono(Path::new("debug_pass1.wav"), &audio, SAMPLE_RATE as u32);
         let audio_secs = t_audio.elapsed().as_secs_f64();
         let dur = audio.len() as f64 / SAMPLE_RATE as f64;
@@ -1445,9 +1763,30 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
                 speaker_dashes: !a.no_speaker_dashes,
                 speaker_labels: a.speaker_labels && diar_segs.is_some(),
             };
+            let sliced_diar: Option<Vec<(f64, f64, String)>> =
+                diar_segs.as_deref().and_then(|all_segs| {
+                    if range.is_active() {
+                        let s = slice_rttm_segments(all_segs, range.start, dur);
+                        if range.start > 0.0 && s.is_empty() {
+                            eprintln!(
+                                "subs-rs: warning: no RTTM speaker segments overlap {}",
+                                range.fmt_window()
+                            );
+                        }
+                        Some(s)
+                    } else {
+                        None
+                    }
+                });
+            let active_diar = if range.is_active() {
+                sliced_diar.as_deref()
+            } else {
+                diar_segs.as_deref()
+            };
+
             let mut speaker_map: HashMap<String, usize> = HashMap::new();
             let mut words = merge_split_numbers(tokens_to_words(&tokens));
-            if let Some(segs) = diar_segs.as_deref() {
+            if let Some(segs) = active_diar {
                 assign_speakers(&mut words, segs);
             }
             let mut cues = build_cues_with_turns(&words, cue_opts, &mut speaker_map);
@@ -1466,7 +1805,7 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
                     n_threads,
                     cue_opts,
                     min_gap: a.min_gap,
-                    diar_segs: diar_segs.as_deref(),
+                    diar_segs: active_diar,
                 };
                 let t_rescue = Instant::now();
                 let (rescued, checked, total_gaps) =
@@ -1489,6 +1828,8 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             } else {
                 None
             };
+
+            finalize_slice_cues(&mut cues, range, dur);
 
             let zero_hits = find_suspicious_zero_cues(&cues);
             if !zero_hits.is_empty() {
@@ -2019,5 +2360,159 @@ SPEAKER too short
         assert_eq!(tight_cues.len(), 2);
         assert_eq!(tight_cues[0].2, "[S1] Hello");
         assert_eq!(tight_cues[1].2, "[S1] world");
+    }
+
+    #[test]
+    fn parse_time_spec_formats_and_errors() {
+        let approx = |a: f64, b: f64| assert!((a - b).abs() < 1e-6, "{a} != {b}");
+
+        approx(parse_time_spec("600").unwrap(), 600.0);
+        approx(parse_time_spec("12.5").unwrap(), 12.5);
+        approx(parse_time_spec("0").unwrap(), 0.0);
+        approx(parse_time_spec("10:00").unwrap(), 600.0);
+        approx(parse_time_spec("90:00").unwrap(), 5400.0);
+        approx(parse_time_spec("02:15.250").unwrap(), 135.25);
+        approx(parse_time_spec("02:15,500").unwrap(), 135.5);
+        approx(parse_time_spec("01:15:30").unwrap(), 4530.0);
+        approx(parse_time_spec("01:02:03.500").unwrap(), 3723.5);
+        approx(parse_time_spec("10m").unwrap(), 600.0);
+        approx(parse_time_spec("10min").unwrap(), 600.0);
+        approx(parse_time_spec("1.5h").unwrap(), 5400.0);
+        approx(parse_time_spec("1h30m").unwrap(), 5400.0);
+        approx(parse_time_spec("1h 2m 3.5s").unwrap(), 3723.5);
+        approx(parse_time_spec("500ms").unwrap(), 0.5);
+        approx(parse_time_spec("  10M 30S  ").unwrap(), 630.0);
+
+        for bad in [
+            "", "   ", "-5", "-10m", "NaN", "inf", "infinity", "10:60", "01:60:00", "1:2:3:4",
+            "10x", "1h30", "10m 5m", "abc",
+        ] {
+            assert!(parse_time_spec(bad).is_err(), "expected error for {bad:?}");
+        }
+    }
+
+    #[test]
+    fn resolve_time_range_combinations() {
+        let inactive = resolve_time_range(None, None, None).unwrap();
+        assert!(!inactive.is_active());
+        assert_eq!(inactive.start, 0.0);
+        assert_eq!(inactive.duration, None);
+        assert_eq!(inactive.end(), None);
+
+        let first_10 = resolve_time_range(None, Some("10m"), None).unwrap();
+        assert!(first_10.is_active());
+        assert_eq!(first_10.start, 0.0);
+        assert_eq!(first_10.duration, Some(600.0));
+        assert_eq!(first_10.end(), Some(600.0));
+        assert_eq!(first_10.fmt_window(), "00:00:00,000 .. 00:10:00,000");
+
+        let end_only = resolve_time_range(None, None, Some("10:00")).unwrap();
+        assert_eq!(end_only.start, 0.0);
+        assert_eq!(end_only.duration, Some(600.0));
+
+        let mid_dur = resolve_time_range(Some("25:00"), Some("10m"), None).unwrap();
+        assert_eq!(mid_dur.start, 1500.0);
+        assert_eq!(mid_dur.duration, Some(600.0));
+        assert_eq!(mid_dur.end(), Some(2100.0));
+
+        let mid_end = resolve_time_range(Some("00:25:00"), None, Some("00:35:00")).unwrap();
+        assert_eq!(mid_end.start, 1500.0);
+        assert_eq!(mid_end.duration, Some(600.0));
+
+        let from_only = resolve_time_range(Some("01:15:00"), None, None).unwrap();
+        assert!(from_only.is_active());
+        assert_eq!(from_only.start, 4500.0);
+        assert_eq!(from_only.duration, None);
+        assert_eq!(from_only.fmt_window(), "01:15:00,000 .. end");
+
+        assert!(resolve_time_range(None, Some("0"), None).is_err());
+        assert!(resolve_time_range(Some("10:00"), None, Some("10:00")).is_err());
+        assert!(resolve_time_range(Some("10:00"), None, Some("05:00")).is_err());
+        assert!(resolve_time_range(None, Some("5m"), Some("10m")).is_err());
+    }
+
+    #[test]
+    fn finalize_slice_cues_offsets_and_clamps() {
+        let range = TimeRange {
+            start: 600.0,
+            duration: Some(30.0),
+        };
+        let mut cues = vec![
+            (1.0, 3.0, "First".to_string()),
+            // End spilled past slice_dur=30.0 due to enforce_cue_timing min display extension.
+            (29.8, 30.5, "Trailing".to_string()),
+            // Very close to end: must clamp to slice_dur without inverting end < start.
+            (29.98, 30.68, "Edge".to_string()),
+            // Starts at/after slice_dur -> dropped.
+            (30.0, 31.0, "Out".to_string()),
+        ];
+        finalize_slice_cues(&mut cues, range, 30.0);
+        assert_eq!(cues.len(), 3);
+        assert!((cues[0].0 - 601.0).abs() < 1e-6);
+        assert!((cues[0].1 - 603.0).abs() < 1e-6);
+        assert!((cues[1].0 - 629.8).abs() < 1e-6);
+        assert!((cues[1].1 - 630.0).abs() < 1e-6);
+        assert!((cues[2].0 - 629.98).abs() < 1e-6);
+        assert!((cues[2].1 - 630.0).abs() < 1e-6);
+        assert!(cues[2].1 >= cues[2].0);
+    }
+
+    #[test]
+    fn slice_rttm_segments_aligns_mid_movie_window() {
+        let full_segs = vec![
+            (0.0, 50.0, "SPK_EARLY".to_string()),
+            (599.6, 605.0, "SPK_A".to_string()),
+            (605.2, 612.0, "SPK_B".to_string()),
+            (650.0, 660.0, "SPK_LATE".to_string()),
+        ];
+        let sliced = slice_rttm_segments(&full_segs, 600.0, 20.0);
+        assert_eq!(sliced.len(), 2);
+        assert_eq!(sliced[0].2, "SPK_A");
+        assert!((sliced[0].0 - (-0.4)).abs() < 1e-6);
+        assert!((sliced[0].1 - 5.0).abs() < 1e-6);
+        assert_eq!(sliced[1].2, "SPK_B");
+        assert!((sliced[1].0 - 5.2).abs() < 1e-6);
+        assert!((sliced[1].1 - 12.0).abs() < 1e-6);
+
+        let mut words = vec![
+            mk_word("Bonjour", 1.0, 1.8, false, None),
+            mk_word("Salut", 6.0, 6.6, true, None),
+        ];
+        assign_speakers(&mut words, &sliced);
+        assert_eq!(words[0].speaker.as_deref(), Some("SPK_A"));
+        assert_eq!(words[1].speaker.as_deref(), Some("SPK_B"));
+    }
+
+    #[test]
+    fn filter_cues_by_range_srt_window() {
+        let cues = vec![
+            // Ends before range start.
+            (5.0, 8.0, "Before".to_string()),
+            // Spills only 0.15s past start (padding) -> dropped.
+            (8.0, 10.15, "TinySpill".to_string()),
+            // Straddles start by 0.50s -> kept and clamped to start.
+            (9.0, 10.50, "StraddleStart".to_string()),
+            // Fully inside window.
+            (12.0, 14.0, "Inside".to_string()),
+            // Straddles end -> kept and clamped to end.
+            (19.0, 22.0, "StraddleEnd".to_string()),
+            // Starts at/after end -> dropped.
+            (20.0, 23.0, "After".to_string()),
+        ];
+        let range = TimeRange {
+            start: 10.0,
+            duration: Some(10.0),
+        };
+        let filtered = filter_cues_by_range(cues, range);
+        assert_eq!(filtered.len(), 3);
+        assert_eq!(filtered[0].2, "StraddleStart");
+        assert!((filtered[0].0 - 10.0).abs() < 1e-6);
+        assert!((filtered[0].1 - 10.5).abs() < 1e-6);
+        assert_eq!(filtered[1].2, "Inside");
+        assert!((filtered[1].0 - 12.0).abs() < 1e-6);
+        assert!((filtered[1].1 - 14.0).abs() < 1e-6);
+        assert_eq!(filtered[2].2, "StraddleEnd");
+        assert!((filtered[2].0 - 19.0).abs() < 1e-6);
+        assert!((filtered[2].1 - 20.0).abs() < 1e-6);
     }
 }

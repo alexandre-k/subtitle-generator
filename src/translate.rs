@@ -1462,6 +1462,9 @@ pub fn translate_and_shorten(
     max_chars: usize,
     cfg: &LlmConfig,
 ) -> Result<TranslateResult, String> {
+    if cues.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let mut steps: Vec<crate::TimedStep> = Vec::new();
     let t_trans = Instant::now();
     let base_url = normalize_base_url(&cfg.url);

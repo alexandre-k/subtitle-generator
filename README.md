@@ -84,6 +84,18 @@ subs-rs movie.srt --to ja --no-shorten
 
 # Custom output path and forced CPU execution for Whisper
 subs-rs podcast.mp3 -o transcript.srt --cpu
+
+# Only the first 10 minutes (timestamps remain synced to the original video)
+subs-rs movie.mkv --duration 10m
+subs-rs movie.mkv --end 10:00
+
+# Only 10 minutes starting from 25:00 (either --duration or --end)
+subs-rs movie.mkv --start 25:00 --duration 10m
+subs-rs movie.mkv --start 00:25:00 --end 00:35:00
+
+# From 01:15:00 to the end (also works with .srt + --to)
+subs-rs movie.mkv --start 01:15:00
+subs-rs movie.srt --start 25:00 --duration 10m --to ja
 ```
 
 ### CLI Options
@@ -111,6 +123,9 @@ subs-rs podcast.mp3 -o transcript.srt --cpu
 | `--diarize-rttm <PATH>` | *(none)* | External RTTM speaker diarization file (multilingual: en, fr, ja, hi, es, zh, ...) |
 | `--speaker-labels` | `false` | Prefix RTTM turns with `[S1] `, `[S2] `, ... instead of `- ` dashes (best for interviews/debugging; default `- ` dashes + separate cues recommended for movies) |
 | `--audio-stream <IDX>` | ffmpeg default | Audio track index in multi-track containers (`ffmpeg -map 0:a:<idx>`) |
+| `--start, --from <TIME>` | `0` | Start timestamp in media or `.srt` (`10:00`, `01:15:30`, `10m`, `600`, `1h30m`) |
+| `--duration <TIME>` | *(to end)* | Duration to process from `--start` (conflicts with `--end`) |
+| `--end <TIME>` | *(to end)* | End timestamp in media or `.srt` (conflicts with `--duration`) |
 | `--normalize-audio` | `false` | Gentle `dynaudnorm` loudness leveling for quiet movie dialogue |
 | `--no-speech-thold <F>` | `0.8` | Whisper Pass 1 no-speech probability threshold |
 | `--logprob-thold <F>` | `-1.5` | Whisper Pass 1 average log-probability threshold |
