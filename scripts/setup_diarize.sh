@@ -86,25 +86,40 @@ pip_install() {
 
 # Pick the PyTorch wheel index for a current PyTorch from the driver's CUDA version (nvidia-smi).
 # CUDA 12.8 wheels cover RTX 20xx through RTX 50xx (Blackwell) and run on any CUDA 12 driver.
+# Fallbacks: no nvidia-smi -> CPU wheels; nvidia-smi that fails, hangs, or prints no readable
+# "CUDA Version: X.Y" -> CUDA 12.8 wheels with a warning (if they cannot use the GPU,
+# diarize_rttm.sh's `--device auto` still runs on the CPU). Diagnostics go to stderr only.
 pick_torch_index() {
   if (( CPU )); then
     echo "$PT/cpu"
-    return
+    return 0
   fi
-  local cuda=""
-  if command -v nvidia-smi >/dev/null 2>&1; then
-    cuda="$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: *\([0-9][0-9]*\)\.\([0-9]*\).*/\1.\2/p' | head -1)"
-  fi
-  if [[ -z "$cuda" ]]; then
-    warn "nvidia-smi not found or shows no CUDA version; installing CPU PyTorch"
+  if ! command -v nvidia-smi >/dev/null 2>&1; then
+    warn "nvidia-smi not found (no NVIDIA driver?); installing CPU PyTorch. Use --torch-index to override."
     echo "$PT/cpu"
-  elif (( ${cuda%%.*} >= 13 )); then
-    echo "pypi"   # PyPI's default Linux wheels are the newest CUDA 13 build
-  elif (( ${cuda%%.*} == 12 )); then
-    echo "$PT/cu128"
+    return 0
+  fi
+  local out="" cuda="" major=""
+  if command -v timeout >/dev/null 2>&1; then
+    out="$( (timeout 15 nvidia-smi 2>/dev/null || true) | tr -d '\000')"
   else
+    out="$( (nvidia-smi 2>/dev/null || true) | tr -d '\000')"
+  fi
+  cuda="$(printf '%s\n' "$out" | sed -n 's/.*CUDA Version: *\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1.\2/p' | head -n 1 || true)"
+  major="${cuda%%.*}"
+  if [[ ! "$major" =~ ^[0-9]+$ ]]; then
+    warn "Could not read a CUDA version from nvidia-smi; installing CUDA 12.8 PyTorch. Use --torch-index or --cpu to override."
+    echo "$PT/cu128"
+  elif (( major >= 13 )); then
+    echo "pypi"   # PyPI's default Linux wheels are the newest CUDA 13 build
+  elif (( major == 12 )); then
+    echo "$PT/cu128"
+  elif (( major == 11 )); then
     warn "NVIDIA driver supports CUDA $cuda only; update the driver for current PyTorch. Trying CUDA 11.8 wheels."
     echo "$PT/cu118"
+  else
+    warn "nvidia-smi reports CUDA $cuda, which current PyTorch does not support; installing CPU PyTorch."
+    echo "$PT/cpu"
   fi
 }
 
@@ -120,7 +135,11 @@ install_torch() {
 }
 
 if [[ "$BACKEND" == "nemotron" ]]; then
-  index="${TORCH_INDEX:-$(pick_torch_index)}"
+  index="${TORCH_INDEX:-}"
+  if [[ -z "$index" ]]; then
+    index="$(pick_torch_index)" || index="$PT/cu128"
+    [[ -n "$index" ]] || index="$PT/cu128"
+  fi
   say "Installing current PyTorch ($index)"
   install_torch "$index" torch
   say "Installing Hugging Face Transformers (Nemotron 3 Diarization support)"

@@ -26,7 +26,7 @@ Install it once into its own venv (`~/.venvs/nemotron`, Python 3.12):
 ./scripts/setup_diarize.sh --sherpa         # also add the light sherpa-onnx CPU backend
 ```
 
-The script uses [`uv`](https://github.com/astral-sh/uv) to fetch a private Python 3.12 if available (otherwise it needs `python3.12` on `PATH`) and pre-downloads the model (~400 MB).
+The script uses [`uv`](https://github.com/astral-sh/uv) to fetch a private Python 3.12 if available (otherwise it needs `python3.12` on `PATH`) and pre-downloads the model (~400 MB). Without `nvidia-smi` it installs CPU wheels. If `nvidia-smi` fails, hangs (15 s timeout), or prints no readable `CUDA Version: X.Y`, it warns and installs the CUDA 12.8 wheels; if those cannot use the GPU, `--device auto` still diarizes on the CPU.
 
 **4 GB VRAM:** the model has 99M parameters and runs in bf16 on RTX 30xx and newer (fp32 on older GPUs). It walks the whole film in 3.4 s chunks with a bounded speaker cache, so speaker numbers stay consistent across the film and GPU memory barely grows with its length. Audio features are computed in 60 s blocks, which keeps RAM to about 1.6 GB for one hour of audio on CPU. It prints `Nemotron peak VRAM: ... MiB` at the end and falls back to the CPU on an out-of-memory error. Whisper and the diarizer never share the GPU: both take the same GPU lock and run one after the other, and local `llama-swap` models are unloaded first.
 
