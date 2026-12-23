@@ -14,6 +14,7 @@ TAGS=(13.0.2-devel-ubuntu24.04 13.0.1-devel-ubuntu24.04 13.0.0-devel-ubuntu24.04
 export PATH="$HOME/.local/bin:$PATH"
 
 say()  { printf '\e[1;32m==>\e[0m %s\n' "$*"; }
+warn() { printf '\e[1;33m!!\e[0m  %s\n' "$*" >&2; }
 die()  { printf '\e[1;31mxx\e[0m  %s\n' "$*" >&2; exit 1; }
 fmt_s() { (( $1 >= 60 )) && printf '%dm %02ds' $(( $1 / 60 )) $(( $1 % 60 )) || printf '%ds' "$1"; }
 SETUP_START=$SECONDS
@@ -22,6 +23,8 @@ rec_time() { TIMINGS+=("$(printf '  %-24s: %s' "$1" "$(fmt_s "$2")")"); }
 
 [[ -f "$HERE/Cargo.toml" ]] || die "Run this from the subs-rs folder."
 command -v distrobox >/dev/null || die "distrobox not found; install distrobox first."
+command -v podman >/dev/null || command -v docker >/dev/null || command -v lilipod >/dev/null \
+  || die "No container manager (podman/docker/lilipod) found. Run ./setup.sh from the host, not inside a toolbox/container."
 free=$(df -BG --output=avail "$HOME" | tail -1 | tr -dc '0-9')
 (( free >= 8 )) || die "Only ${free} GB free; the CUDA build container needs about 6 GB."
 
@@ -99,13 +102,44 @@ cat > "$HOME/.local/bin/subs-rs" <<EOF
 #!/usr/bin/env bash
 # launcher: runs subs-rs inside the '$BOX' container (it needs the CUDA libraries there)
 export SUBS_RS_LAUNCH_NS="\${SUBS_RS_LAUNCH_NS:-\$(date +%s%N)}"
+args=(); for x in "\$@"; do [[ -e "\$x" ]] && x="\$(realpath "\$x")"; args+=("\$x"); done
+if ! command -v podman >/dev/null 2>&1 && ! command -v docker >/dev/null 2>&1 && ! command -v lilipod >/dev/null 2>&1; then
+  if [[ -f /run/.containerenv ]]; then
+    SELF="\$(realpath "\$0")"
+    if command -v flatpak-spawn >/dev/null 2>&1; then
+      exec flatpak-spawn --host env "SUBS_RS_LAUNCH_NS=\$SUBS_RS_LAUNCH_NS" "\$SELF" "\${args[@]}"
+    elif command -v distrobox-host-exec >/dev/null 2>&1; then
+      exec distrobox-host-exec env "SUBS_RS_LAUNCH_NS=\$SUBS_RS_LAUNCH_NS" "\$SELF" "\${args[@]}"
+    fi
+  fi
+fi
 if [[ ! -e /dev/nvidia-uvm ]] && modinfo nvidia_uvm >/dev/null 2>&1; then
   sudo modprobe nvidia_uvm && sudo nvidia-modprobe -u -c=0 2>/dev/null || true
 fi
-args=(); for x in "\$@"; do [[ -e "\$x" ]] && x="\$(realpath "\$x")"; args+=("\$x"); done
-exec distrobox enter $BOX -- '$HERE/target/release/subs-rs' "\${args[@]}"
+DISTROBOX="\$(command -v distrobox || true)"
+if [[ -z "\$DISTROBOX" && -x "\$HOME/.local/bin/distrobox" ]]; then
+  DISTROBOX="\$HOME/.local/bin/distrobox"
+fi
+export PATH="\$HOME/.local/bin:\$PATH"
+exec "\${DISTROBOX:-distrobox}" enter $BOX -- '$HERE/target/release/subs-rs' "\${args[@]}"
 EOF
 chmod +x "$HOME/.local/bin/subs-rs"
+
+# Warn if host ffmpeg lacks eac3 (Dolby Digital Plus), which diarize_rttm.sh uses outside the container.
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  warn "Host ffmpeg not found (needed by scripts/diarize_rttm.sh for speaker diarization)."
+elif ! ffmpeg -decoders 2>/dev/null | grep -qw eac3; then
+  warn "Host ffmpeg lacks the 'eac3' decoder (common with Fedora's ffmpeg-free)."
+  if [[ -e /run/ostree-booted ]]; then
+    warn "  To decode Dolby Digital Plus audio for diarization on Fedora Atomic:"
+    warn "    rpm-ostree install libavcodec-freeworld && systemctl reboot"
+  else
+    warn "  On Fedora, enable RPM Fusion Free and install libavcodec-freeworld:"
+    warn "    sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-\$(rpm -E %fedora).noarch.rpm"
+    warn "    sudo dnf install libavcodec-freeworld"
+  fi
+  warn "  (Also run the dnf commands inside any toolbox where you run the GUI or diarize_rttm.sh.)"
+fi
 
 t0=$SECONDS
 say "Checking that the CUDA build sees the GPU"

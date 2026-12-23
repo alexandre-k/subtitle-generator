@@ -65,7 +65,7 @@ Export translated, bilingual, or source-only tracks as **SubRip (`.srt`)**, **St
 
 ### Containerized CUDA Setup (Linux)
 
-Run the setup script from the repository root to keep your host OS clean:
+Run the setup script from the repository root on the **host** (not inside a toolbox/container) to keep your host OS clean:
 
 ```bash
 ./setup.sh
@@ -76,7 +76,7 @@ Run the setup script from the repository root to keep your host OS clean:
 1. Creates a Distrobox/Podman container named `cuda-dev` from an `nvidia/cuda:*-devel-ubuntu24.04` image with `--nvidia` GPU access and build tools (`build-essential`, `cmake`, `clang`, `libclang-dev`, `pkg-config`, `curl`, `ffmpeg`, `git`).
 2. Installs Rust inside the container if missing and compiles `subs-rs` with `--release --features cuda` targeting `CMAKE_CUDA_ARCHITECTURES=86` (RTX 3050 Ti). Host `~/.cargo/config.toml` wrappers/linkers (such as `sccache` / `mold`) are overridden automatically.
 3. Downloads `ggml-large-v3-turbo-q5_0.bin` (~550 MB, fits comfortably in 4 GB VRAM) to `~/.cache/whisper-cpp/`.
-4. Installs a launcher wrapper at `~/.local/bin/subs-rs` and verifies GPU visibility via `nvidia-smi -L`.
+4. Installs a toolbox-safe launcher wrapper at `~/.local/bin/subs-rs` (works from both the host and inside toolboxes/containers via `flatpak-spawn --host` / `distrobox-host-exec`), warns if host `ffmpeg` lacks the `eac3` decoder, and verifies GPU visibility via `nvidia-smi -L`.
 
 After making code changes, rebuild with `./setup.sh` (or `./setup.sh --rebuild` to also clean `whisper-rs-sys`).
 
@@ -339,10 +339,19 @@ Video/Audio ─▶ ffmpeg stdout pipe (16 kHz mono f32le, optional dynaudnorm)
 Whisper's built-in `--translate` only ever translates *any spoken language → English*. To translate to Japanese or any other language, use `--to <lang>` (e.g. `--to ja`), which uses your OpenAI-compatible `llama-swap` server.
 
 ### Why run `subs-rs` instead of `./target/release/subs-rs` on Linux?
-Run the `~/.local/bin/subs-rs` wrapper so it enters the `cuda-dev` container where CUDA shared libraries live. Wrap paths containing spaces in plain quotes **without** `\ ` escapes:
+Run the `~/.local/bin/subs-rs` wrapper so it enters the `cuda-dev` container where CUDA shared libraries live (it also delegates via `flatpak-spawn --host` / `distrobox-host-exec` when invoked from inside a toolbox/container). Wrap paths containing spaces in plain quotes **without** `\ ` escapes:
 ```sh
 subs-rs "/path/with spaces/movie.mp4"
 ```
+
+### `ffmpeg` reports `no decoder found for: eac3`
+Fedora's default `ffmpeg-free` omits the Dolby Digital Plus (`eac3`) decoder used by `scripts/diarize_rttm.sh`. Enable RPM Fusion Free and install `libavcodec-freeworld`:
+- **Fedora Atomic (`rpm-ostree`):** `rpm-ostree install libavcodec-freeworld && systemctl reboot`
+- **Fedora / toolbox (`dnf`):**
+  ```sh
+  sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
+  sudo dnf install libavcodec-freeworld
+  ```
 
 ### How do I keep my laptop cool on GPU runs?
 - `subs-rs` defaults to **4 CPU threads on GPU** (use `-t 2` for even lower heat).
