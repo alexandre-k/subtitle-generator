@@ -26,9 +26,13 @@ use tokio::sync::{broadcast, RwLock};
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
-const INDEX_HTML: &str = include_str!("../assets/index.html");
-const STYLES_CSS: &str = include_str!("../assets/styles.css");
-const APP_JS: &str = include_str!("../assets/app.js");
+const GEEK_INDEX_HTML: &str = include_str!("../assets/index.html");
+const GEEK_STYLES_CSS: &str = include_str!("../assets/styles.css");
+const GEEK_APP_JS: &str = include_str!("../assets/app.js");
+
+const SIMPLE_INDEX_HTML: &str = include_str!("../assets/simple/index.html");
+const SIMPLE_STYLES_CSS: &str = include_str!("../assets/simple/styles.css");
+const SIMPLE_APP_JS: &str = include_str!("../assets/simple/app.js");
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct WorkspaceSubtitles {
@@ -48,6 +52,7 @@ pub struct AppState {
     pub default_llm_url: String,
     pub workspace_dir: PathBuf,
     pub uploads_dir: PathBuf,
+    pub geek_mode: bool,
     pub pipeline: Arc<PipelineManager>,
     pub subtitles: Arc<RwLock<WorkspaceSubtitles>>,
     pub events_tx: broadcast::Sender<ServerEvent>,
@@ -89,25 +94,35 @@ pub fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn serve_index() -> Html<&'static str> {
-    Html(INDEX_HTML)
+async fn serve_index(State(state): State<AppState>) -> Html<&'static str> {
+    Html(if state.geek_mode {
+        GEEK_INDEX_HTML
+    } else {
+        SIMPLE_INDEX_HTML
+    })
 }
 
-async fn serve_css() -> Response {
-    (
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        STYLES_CSS,
-    )
-        .into_response()
+async fn serve_css(State(state): State<AppState>) -> Response {
+    let body = if state.geek_mode {
+        GEEK_STYLES_CSS
+    } else {
+        SIMPLE_STYLES_CSS
+    };
+    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], body).into_response()
 }
 
-async fn serve_js() -> Response {
+async fn serve_js(State(state): State<AppState>) -> Response {
+    let body = if state.geek_mode {
+        GEEK_APP_JS
+    } else {
+        SIMPLE_APP_JS
+    };
     (
         [(
             header::CONTENT_TYPE,
             "application/javascript; charset=utf-8",
         )],
-        APP_JS,
+        body,
     )
         .into_response()
 }
@@ -117,6 +132,7 @@ async fn api_health(State(state): State<AppState>) -> Json<serde_json::Value> {
     Json(json!({
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
+        "ui_mode": if state.geek_mode { "geek" } else { "simple" },
         "subs_bin": state.subs_bin.to_string_lossy(),
         "subs_bin_exists": state.subs_bin.is_file(),
         "diarize_script": state.diarize_script.to_string_lossy(),
@@ -709,7 +725,7 @@ mod tests {
         }
     }
 
-    fn test_state() -> AppState {
+    fn test_state_with_geek(geek_mode: bool) -> AppState {
         let (tx, _) = broadcast::channel(32);
         AppState {
             subs_bin: PathBuf::from("/usr/bin/true"),
@@ -718,26 +734,40 @@ mod tests {
             workspace_dir: std::env::temp_dir(),
             uploads_dir: std::env::temp_dir()
                 .join(format!("subs_gui_uploads_{}", std::process::id())),
+            geek_mode,
             pipeline: Arc::new(PipelineManager::new(tx.clone())),
             subtitles: Arc::new(RwLock::new(WorkspaceSubtitles::default())),
             events_tx: tx,
         }
     }
 
+    fn test_state() -> AppState {
+        test_state_with_geek(false)
+    }
+
     #[tokio::test]
     async fn health_and_static_assets_serve_ok() {
-        let app = build_router(test_state());
+        let simple_app = build_router(test_state_with_geek(false));
 
-        let resp = app
+        let resp = simple_app
             .clone()
             .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         let html = String::from_utf8(collect_body(resp.into_body()).await).unwrap();
-        assert!(html.contains("subs-rs"));
+        assert!(html.contains("SubMaker"));
 
-        let resp = app
+        for path in ["/styles.css", "/app.js"] {
+            let resp = simple_app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+        }
+
+        let resp = simple_app
             .oneshot(
                 Request::builder()
                     .uri("/api/health")
@@ -750,6 +780,42 @@ mod tests {
         let body: serde_json::Value =
             serde_json::from_slice(&collect_body(resp.into_body()).await).unwrap();
         assert_eq!(body["ok"], true);
+        assert_eq!(body["ui_mode"], "simple");
+
+        let geek_app = build_router(test_state_with_geek(true));
+
+        let resp = geek_app
+            .clone()
+            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let html = String::from_utf8(collect_body(resp.into_body()).await).unwrap();
+        assert!(html.contains("subs-rs Studio"));
+
+        for path in ["/styles.css", "/app.js"] {
+            let resp = geek_app
+                .clone()
+                .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+        }
+
+        let resp = geek_app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: serde_json::Value =
+            serde_json::from_slice(&collect_body(resp.into_body()).await).unwrap();
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["ui_mode"], "geek");
     }
 
     #[tokio::test]

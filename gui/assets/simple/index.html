@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SubMaker — Add subtitles to any video</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+
+    <!-- MINIMAL SHARED TOP BAR -->
+    <header class="topbar">
+      <button id="brand-home-btn" type="button" class="brand-btn" aria-label="Go to SubMaker home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="icon" viewBox="0 0 24 24">
+            <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+            <line x1="7" y1="12" x2="12" y2="12"></line>
+            <line x1="15" y1="12" x2="17" y2="12"></line>
+            <line x1="7" y1="15.5" x2="17" y2="15.5"></line>
+          </svg>
+        </span>
+        <span class="brand-title">SubMaker</span>
+      </button>
+
+      <div class="topbar-actions">
+        <button id="load-another-btn" type="button" class="text-link-btn" hidden>+ Load another file</button>
+
+        <button id="open-settings-btn" type="button" class="icon-pill-btn" aria-label="Open settings" title="Settings">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <span class="settings-label-text">Settings</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- VIEW 1: HOME / UPLOAD -->
+    <main id="view-home" class="view-centered">
+      <div class="home-container">
+        <div class="hero-text">
+          <h1 class="hero-title">Add subtitles to any video</h1>
+          <p class="hero-subtitle">Drop a video or audio file to transcribe and translate it automatically.</p>
+        </div>
+
+        <div id="dropzone-card" class="dropzone-card">
+          <div class="dropzone-icon-circle" aria-hidden="true">
+            <svg class="icon icon-xl" viewBox="0 0 24 24">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+          </div>
+
+          <div id="dropzone-empty-copy" class="dropzone-copy">
+            <p class="dropzone-heading">Drag and drop your file here</p>
+            <p class="dropzone-hint">Supports video, audio, or existing subtitle files</p>
+          </div>
+
+          <div id="selected-file-pill" class="selected-file-pill" hidden>
+            <svg class="icon icon-md" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+              <polyline points="22 4 12 14.01 9 11.01"></polyline>
+            </svg>
+            <span id="selected-file-name" class="selected-file-name"></span>
+            <button id="clear-file-btn" type="button" class="selected-file-clear" aria-label="Remove selected file" title="Remove file">
+              <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+
+          <p id="upload-status" class="upload-status" hidden></p>
+
+          <input id="file-input" type="file" hidden accept="video/*,audio/*,.mkv,.mp4,.webm,.mov,.avi,.m4v,.ts,.mp3,.wav,.flac,.m4a,.ogg,.opus,.aac,.srt">
+
+          <button id="choose-file-btn" type="button" class="btn-tint">
+            <svg class="icon icon-md" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+            </svg>
+            <span>Choose a file</span>
+          </button>
+        </div>
+
+        <div class="lang-controls">
+          <div class="lang-row">
+            <div class="lang-pill">
+              <span class="lang-pill-label">Video language:</span>
+              <select id="video-lang" aria-label="Video language"></select>
+            </div>
+
+            <svg class="icon lang-arrow" viewBox="0 0 24 24" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+              <polyline points="12 5 19 12 12 19"></polyline>
+            </svg>
+
+            <div class="lang-pill">
+              <span class="lang-pill-label">Translate to:</span>
+              <select id="target-lang" aria-label="Translate to"></select>
+            </div>
+          </div>
+
+          <label class="speaker-check">
+            <input id="detect-speakers" type="checkbox" checked>
+            <span>Also detect different speakers</span>
+          </label>
+        </div>
+
+        <button id="create-subtitles-btn" type="button" class="btn-primary btn-cta-lg" disabled>
+          <span>Create Subtitles</span>
+        </button>
+      </div>
+    </main>
+
+    <!-- VIEW 2: PROCESSING -->
+    <main id="view-processing" class="view-centered" hidden>
+      <div class="processing-container">
+        <article class="processing-card">
+          <div class="file-chip">
+            <svg class="icon icon-md file-chip-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+              <line x1="7" y1="4" x2="7" y2="20"></line>
+              <line x1="17" y1="4" x2="17" y2="20"></line>
+              <line x1="2" y1="12" x2="22" y2="12"></line>
+            </svg>
+            <span id="proc-filename" class="file-chip-text">video.mp4</span>
+          </div>
+
+          <div class="proc-status-text">
+            <h1 id="proc-title" class="proc-title">Listening to your video…</h1>
+            <p id="proc-eta" class="proc-eta">Getting started</p>
+          </div>
+
+          <div class="proc-progress-wrap">
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="proc-progressbar">
+              <div id="proc-bar-fill" class="progress-fill"></div>
+            </div>
+
+            <div class="milestones">
+              <span id="ms-listen" class="milestone is-active">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" hidden>
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                  <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                </svg>
+                <span>Listening to your video</span>
+              </span>
+              <span id="ms-translate" class="milestone">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" hidden>
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                  <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                </svg>
+                <span id="ms-translate-label">Translating into Japanese</span>
+              </span>
+              <span id="ms-polish" class="milestone">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" hidden>
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                  <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                </svg>
+                <span>Making subtitles easy to read</span>
+              </span>
+            </div>
+          </div>
+
+          <div id="proc-error-banner" class="proc-error-banner" hidden></div>
+
+          <button id="cancel-pipeline-btn" type="button" class="btn-quiet">Cancel</button>
+        </article>
+
+        <div class="tech-details-wrap">
+          <button id="tech-toggle-btn" type="button" class="tech-toggle-btn" aria-expanded="false" aria-controls="tech-details-panel">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+            <span id="tech-toggle-label">Show technical details</span>
+          </button>
+
+          <div id="tech-details-panel" class="tech-details-panel" hidden>
+            <pre id="tech-log-pre" class="tech-log-pre">Waiting for pipeline output…</pre>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- VIEW 3: REVIEW & DOWNLOAD -->
+    <main id="view-review" class="review-container" hidden>
+      <div class="review-toolbar">
+        <div class="review-file-group">
+          <span class="ready-badge">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+              <polyline points="22 4 12 14.01 9 11.01"></polyline>
+            </svg>
+            <span>Ready</span>
+          </span>
+          <span id="review-filename" class="review-filename">subtitles</span>
+        </div>
+
+        <div class="review-actions">
+          <div class="segmented-pill" role="tablist" aria-label="Subtitle view">
+            <button type="button" role="tab" aria-selected="true" data-sub-view="both" class="seg-btn">Side by side</button>
+            <button type="button" role="tab" aria-selected="false" data-sub-view="translated" class="seg-btn">Translation only</button>
+            <button type="button" role="tab" aria-selected="false" data-sub-view="original" class="seg-btn">Original only</button>
+          </div>
+
+          <div class="search-wrap">
+            <svg class="icon icon-md search-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input id="sub-search" type="search" class="search-input" placeholder="Search lines…" aria-label="Search subtitle lines">
+          </div>
+
+          <button id="download-srt-btn" type="button" class="btn-primary">
+            <svg class="icon icon-md" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Download Subtitles (.srt)</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="subtitle-list" class="subtitle-list" aria-label="Editable subtitles"></div>
+    </main>
+
+  </div>
+
+  <!-- FIRST-USE WELCOME DIALOG -->
+  <div id="first-use-dialog" class="modal-backdrop" hidden>
+    <div role="dialog" aria-modal="true" aria-labelledby="first-use-title" class="modal-card modal-sm">
+      <div class="welcome-top">
+        <div class="welcome-icon-circle" aria-hidden="true">
+          <svg class="icon icon-lg" viewBox="0 0 24 24">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+        </div>
+        <button id="close-first-use-btn" type="button" class="btn-icon-circle" aria-label="Close welcome dialog">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:8px;">
+        <h2 id="first-use-title" class="modal-title">Welcome to SubMaker</h2>
+        <p class="modal-desc">
+          The first time you create subtitles, SubMaker will automatically download the required AI models to your computer.
+        </p>
+      </div>
+
+      <div class="welcome-bullets">
+        <div class="welcome-bullet">
+          <svg class="icon icon-md welcome-bullet-ok" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+            <polyline points="22 4 12 14.01 9 11.01"></polyline>
+          </svg>
+          <span>Happens automatically — nothing to set up</span>
+        </div>
+        <div class="welcome-bullet">
+          <svg class="icon icon-md welcome-bullet-lock" viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          </svg>
+          <span>Runs privately on your device once downloaded</span>
+        </div>
+      </div>
+
+      <div class="modal-actions-end">
+        <button id="accept-first-use-btn" type="button" class="btn-primary">Got it, let's start</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CENTERED SETTINGS DIALOG -->
+  <div id="settings-dialog" class="modal-backdrop" hidden>
+    <div role="dialog" aria-modal="true" aria-labelledby="settings-dialog-title" class="modal-card modal-lg">
+      <div class="dialog-header">
+        <div>
+          <h2 id="settings-dialog-title" class="modal-title">Settings</h2>
+          <p class="dialog-subtitle">Appearance, AI models, and speaker options for power users.</p>
+        </div>
+        <button id="close-settings-btn" type="button" class="btn-icon-circle" aria-label="Close settings">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="dialog-body">
+        <!-- Appearance -->
+        <section class="settings-section">
+          <h3 class="section-heading">Appearance</h3>
+          <div class="setting-card">
+            <div class="setting-card-left">
+              <div class="setting-icon-circle" aria-hidden="true">
+                <svg id="dark-mode-icon-moon" class="icon" viewBox="0 0 24 24">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+                <svg id="dark-mode-icon-sun" class="icon" viewBox="0 0 24 24" hidden>
+                  <circle cx="12" cy="12" r="5"></circle>
+                  <line x1="12" y1="1" x2="12" y2="3"></line>
+                  <line x1="12" y1="21" x2="12" y2="23"></line>
+                  <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                  <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                  <line x1="1" y1="12" x2="3" y2="12"></line>
+                  <line x1="21" y1="12" x2="23" y2="12"></line>
+                  <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                  <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                </svg>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:2px;">
+                <label for="dark-mode-toggle" class="setting-label-main">Dark appearance</label>
+                <span id="dark-mode-desc" class="setting-desc">Switch to a softer dark canvas for night viewing.</span>
+              </div>
+            </div>
+            <button id="dark-mode-toggle" type="button" role="switch" aria-checked="false" aria-describedby="dark-mode-desc" class="switch">
+              <span class="switch-thumb"></span>
+            </button>
+          </div>
+        </section>
+
+        <!-- Models & Subtitles -->
+        <section class="settings-section">
+          <h3 class="section-heading">Models &amp; Subtitles</h3>
+          <div class="settings-grid-2">
+            <div class="field">
+              <label for="dlg-whisper-model">Speech Recognition (Whisper)</label>
+              <select id="dlg-whisper-model" class="mono">
+                <option value="ggml-large-v3-turbo-q5_0.bin">ggml-large-v3-turbo-q5_0.bin</option>
+                <option value="ggml-medium-q5_0.bin">ggml-medium-q5_0.bin</option>
+                <option value="ggml-small-q5_1.bin">ggml-small-q5_1.bin</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="dlg-llm-model">Translation Model (llama-swap)</label>
+              <select id="dlg-llm-model" class="mono">
+                <option value="auto">Auto (recommended)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="dlg-reading-speed">Subtitle Reading Speed</label>
+            <select id="dlg-reading-speed">
+              <option value="comfortable">Comfortable (6.0 chars/sec · 18 chars/line)</option>
+              <option value="standard">Standard (8.0 chars/sec · 24 chars/line)</option>
+              <option value="latin">Relaxed / Latin (15.0 chars/sec · 36 chars/line)</option>
+              <option value="full">Keep full translation (Skip shortening)</option>
+            </select>
+          </div>
+        </section>
+
+        <!-- Speaker Detection -->
+        <section class="settings-section">
+          <h3 class="section-heading">Speaker Detection (RTTM)</h3>
+          <div class="field">
+            <label for="dlg-hf-token">HF_TOKEN (for pyannote speaker diarization)</label>
+            <div class="pw-wrap">
+              <input id="dlg-hf-token" type="password" class="mono" placeholder="hf_…" autocomplete="off">
+              <button id="toggle-token-vis" type="button" class="pw-toggle" aria-label="Show or hide token">
+                <svg id="token-eye-open" class="icon icon-md" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                </svg>
+                <svg id="token-eye-off" class="icon icon-md" viewBox="0 0 24 24" aria-hidden="true" hidden>
+                  <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
+                  <line x1="1" y1="1" x2="23" y2="23"></line>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <div class="speaker-style-row">
+            <span class="speaker-style-label">Speaker formatting</span>
+            <div class="segmented-pill" role="group" aria-label="Speaker formatting">
+              <button type="button" class="seg-btn" data-speaker-style="dashes" aria-pressed="true">Dialogue dashes (- )</button>
+              <button type="button" class="seg-btn" data-speaker-style="labels" aria-pressed="false">Speaker tags ([S1])</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Hardware Status -->
+        <div class="hardware-bar">
+          <div class="hardware-status">
+            <span id="hw-status-dot" class="status-dot" aria-hidden="true"></span>
+            <span id="hw-status-label">Checking local engine…</span>
+          </div>
+          <span id="hw-spec-text" class="hardware-spec">—</span>
+        </div>
+      </div>
+
+      <div class="dialog-footer">
+        <button id="reset-defaults-btn" type="button" class="btn-quiet">Reset to defaults</button>
+        <button id="done-settings-btn" type="button" class="btn-primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

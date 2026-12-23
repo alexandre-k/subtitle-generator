@@ -37,6 +37,12 @@ struct Cli {
     /// Do not open the default browser automatically on startup
     #[arg(long)]
     no_open: bool,
+    /// Launch the original full-featured subs-rs Studio UI instead of SubMaker
+    #[arg(long)]
+    geek: bool,
+    /// Launch the simplified SubMaker UI (overrides --features geek build default)
+    #[arg(long, conflicts_with = "geek")]
+    simple: bool,
 }
 
 fn find_subs_bin(explicit: Option<PathBuf>) -> PathBuf {
@@ -83,6 +89,16 @@ fn detect_workspace_dir() -> PathBuf {
     cwd
 }
 
+fn resolve_geek_mode(geek: bool, simple: bool, default_geek: bool) -> bool {
+    if geek {
+        true
+    } else if simple {
+        false
+    } else {
+        default_geek
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let cli = Cli::parse();
@@ -95,6 +111,8 @@ async fn main() {
     let workspace_dir = detect_workspace_dir();
     let uploads_dir = media::default_uploads_dir();
 
+    let geek_mode = resolve_geek_mode(cli.geek, cli.simple, cfg!(feature = "geek"));
+
     let (events_tx, _) = broadcast::channel(256);
     let state = AppState {
         subs_bin: subs_bin.clone(),
@@ -102,6 +120,7 @@ async fn main() {
         default_llm_url: default_llm_url.clone(),
         workspace_dir,
         uploads_dir: uploads_dir.clone(),
+        geek_mode,
         pipeline: Arc::new(PipelineManager::new(events_tx.clone())),
         subtitles: Arc::new(RwLock::new(WorkspaceSubtitles {
             source_lang: "auto".into(),
@@ -127,7 +146,13 @@ async fn main() {
         });
 
     let url = format!("http://{addr}");
-    println!("subs-rs Studio running at {url}");
+    if geek_mode {
+        println!("subs-rs Studio running at {url}");
+        println!("  UI mode        : subs-rs Studio (geek)");
+    } else {
+        println!("SubMaker running at {url}");
+        println!("  UI mode        : SubMaker (simple)  [pass --geek for subs-rs Studio]");
+    }
     println!("  subs-rs binary : {}", subs_bin.display());
     println!("  diarize script : {}", diarize_script.display());
     println!("  default LLM    : {default_llm_url}");
@@ -144,9 +169,16 @@ async fn main() {
 
     let app = build_router(state);
     axum::serve(listener, app)
-        .with_graceful_shutdown(async {
+        .with_graceful_shutdown(async move {
             let _ = tokio::signal::ctrl_c().await;
-            println!("\nShutting down subs-rs Studio...");
+            println!(
+                "\nShutting down {}...",
+                if geek_mode {
+                    "subs-rs Studio"
+                } else {
+                    "SubMaker"
+                }
+            );
         })
         .await
         .unwrap_or_else(|e| {

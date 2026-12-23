@@ -95,7 +95,7 @@ CARGO_BUILD_RUSTC_WRAPPER="" RUSTC_WRAPPER="" RUSTFLAGS="" CARGO_TARGET_X86_64_U
 ./gui/target/release/subs-rs-gui
 ```
 
-By default it serves at `http://127.0.0.1:8765` and opens your browser. Pass `--no-open`, `--host`, `--port`, `--subs-bin`, `--diarize-script`, or `--llm-url` to customize (`./gui/target/release/subs-rs-gui --help`).
+By default, `subs-rs-gui` launches the simplified **SubMaker** UI (`design/simple_studio`). Pass `--geek` at runtime — or build with `--features geek` — to launch the original full-featured **subs-rs Studio** UI (and `--simple` to override a `--features geek` build default). It serves at `http://127.0.0.1:8765` and opens your browser automatically; pass `--no-open`, `--host`, `--port`, `--subs-bin`, `--diarize-script`, or `--llm-url` to customize (`./gui/target/release/subs-rs-gui --help`).
 
 ### Direct Cargo Builds
 

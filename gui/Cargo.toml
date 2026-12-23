@@ -15,6 +15,10 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 clap = { version = "4", features = ["derive"] }
 encoding_rs = "0.8"
 
+[features]
+default = []
+geek = [] # build with: cargo build --release --manifest-path gui/Cargo.toml --features geek
+
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 
