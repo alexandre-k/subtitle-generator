@@ -1,0 +1,410 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SubMaker — Add subtitles to any video</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#F8FAFD',
+        'on-canvas': '#1F1F1F',
+        'surface': '#FFFFFF',
+        'on-surface': '#1F1F1F',
+        'surface-muted': '#F1F3F4',
+        'on-surface-muted': '#5F6368',
+        'surface-tint': '#E8F0FE',
+        'on-surface-tint': '#174EA6',
+        'border': '#DADCE0',
+        'border-subtle': '#E8EAED',
+        'primary': '#1A73E8',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1557B0',
+        'success': '#1E8E3E',
+        'on-success': '#101010',
+        'success-surface': '#E6F4EA',
+        'on-success-surface': '#137333',
+        'warning-dot': '#F9AB00',
+        'warning-surface': '#FEF7E0',
+        'on-warning-surface': '#AB5E00',
+        'error': '#D93025',
+        'on-error': '#FFFFFF',
+        'outline': '#80868B',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    html.dark body,
+    html.dark .bg-canvas { background-color: #13151A !important; color: #F1F3F4 !important; }
+    html.dark .bg-surface { background-color: #1E2128 !important; }
+    html.dark .bg-surface-muted { background-color: #282C35 !important; }
+    html.dark .bg-surface-tint { background-color: #1E3A5F !important; }
+    html.dark .text-on-canvas,
+    html.dark .text-on-surface { color: #F1F3F4 !important; }
+    html.dark .text-on-surface-muted { color: #9AA0A6 !important; }
+    html.dark .text-on-surface-tint { color: #D2E3FC !important; }
+    html.dark .border-border { border-color: #353A45 !important; }
+    html.dark .border-border-subtle { border-color: #2A2E38 !important; }
+    html.dark select,
+    html.dark input[type="password"],
+    html.dark input[type="text"] { color: #F1F3F4 !important; }
+  </style>
+</head>
+<body class="bg-canvas text-on-canvas font-body antialiased selection:bg-surface-tint selection:text-on-surface-tint transition-colors duration-state-change">
+  <div class="min-h-[1024px] flex flex-col bg-canvas" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- MINIMAL TOP BAR -->
+    <header class="flex items-center justify-between px-gutter-xl py-gutter-lg">
+      <a href="../submaker-home/SubMakerHome.html" class="flex items-center gap-gutter-sm text-on-canvas">
+        <div class="flex items-center justify-center w-9 h-9 rounded-DEFAULT bg-primary text-on-primary shadow-sm">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">subtitles</span>
+        </div>
+        <span class="font-headline text-headline-lg text-on-canvas" data-design-text-token="headline-lg">SubMaker</span>
+      </a>
+
+      <div class="flex items-center gap-gutter-sm">
+        <!-- COMPONENT: button-icon -->
+        <button id="open-settings-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Open Advanced settings" title="Advanced settings" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full text-on-surface-muted hover:text-on-surface hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">settings</span>
+          <span class="font-label text-label-md hidden sm:inline" data-design-text-token="label-md">Settings</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- CENTERED HERO & SINGLE-FOCUS UPLOAD FLOW -->
+    <main class="flex-1 flex flex-col items-center justify-center px-gutter-xl pb-section pt-gutter-lg">
+      <div class="w-full max-w-2xl flex flex-col items-center gap-gutter-xl">
+
+        <!-- Hero Heading -->
+        <div class="text-center flex flex-col items-center gap-gutter-sm">
+          <h1 class="font-display text-display-lg text-on-canvas text-balance" data-design-text-token="display-lg">
+            Add subtitles to any video
+          </h1>
+          <p class="font-body text-body-lg text-on-surface-muted max-w-lg text-pretty" data-design-text-token="body-lg">
+            Drop a video or audio file to transcribe and translate it automatically.
+          </p>
+        </div>
+
+        <!-- Inviting Dashed Dropzone Card -->
+        <!-- COMPONENT: card-interactive -->
+        <div id="dropzone-card" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="w-full rounded-lg bg-surface border-2 border-dashed border-border hover:border-primary shadow-sm p-section flex flex-col items-center justify-center gap-gutter-lg text-center transition-colors duration-state-change ease-state-change">
+          <div class="w-14 h-14 rounded-full bg-surface-tint text-on-surface-tint flex items-center justify-center">
+            <span class="material-symbols-outlined text-[28px]" aria-hidden="true">cloud_upload</span>
+          </div>
+
+          <div id="dropzone-empty-copy" class="flex flex-col items-center gap-gutter-xs">
+            <p class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">
+              Drag and drop your file here
+            </p>
+            <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">
+              Supports video, audio, or existing subtitle files
+            </p>
+          </div>
+
+          <!-- Selected File Pill (hidden until file chosen) -->
+          <div id="selected-file-pill" hidden class="inline-flex items-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded-full bg-success-surface text-on-success-surface">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">check_circle</span>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">South Park - S29E03.mkv</span>
+          </div>
+
+          <!-- COMPONENT: button-with-icon -->
+          <button id="choose-file-btn" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-md rounded-full bg-surface-tint text-on-surface-tint hover:bg-primary hover:text-on-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">folder_open</span>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Choose a file</span>
+          </button>
+        </div>
+
+        <!-- Google Translate-style Language Pills -->
+        <div class="w-full flex flex-col items-center gap-gutter-lg">
+          <div class="w-full flex flex-col sm:flex-row items-center justify-center gap-gutter-md">
+            <!-- Source Language Pill -->
+            <div class="w-full sm:w-auto flex-1 flex items-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded-full bg-surface border border-border shadow-sm">
+              <span class="font-label text-label-sm text-on-surface-muted whitespace-nowrap" data-design-text-token="label-sm">Video language:</span>
+              <select aria-label="Video language" class="w-full border-0 bg-transparent p-0 pr-6 font-label text-label-lg text-on-surface focus:ring-0">
+                <option value="auto" selected>Auto-detect / English</option>
+                <option value="fr">French</option>
+                <option value="ja">Japanese</option>
+                <option value="es">Spanish</option>
+              </select>
+            </div>
+
+            <span class="material-symbols-outlined text-[20px] text-on-surface-muted shrink-0 rotate-90 sm:rotate-0" aria-hidden="true">arrow_forward</span>
+
+            <!-- Target Language Pill -->
+            <div class="w-full sm:w-auto flex-1 flex items-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded-full bg-surface border border-border shadow-sm">
+              <span class="font-label text-label-sm text-on-surface-muted whitespace-nowrap" data-design-text-token="label-sm">Translate to:</span>
+              <select aria-label="Translate to" class="w-full border-0 bg-transparent p-0 pr-6 font-label text-label-lg text-on-surface focus:ring-0">
+                <option value="ja" selected>Japanese</option>
+                <option value="en">English</option>
+                <option value="fr">French</option>
+                <option value="es">Spanish</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Simple Speaker Checkbox -->
+          <label class="inline-flex items-center gap-gutter-sm cursor-pointer select-none">
+            <input type="checkbox" checked class="h-4 w-4 rounded-sm border-border text-primary focus:ring-primary">
+            <span class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">Also detect different speakers</span>
+          </label>
+        </div>
+
+        <!-- Prominent Pill Primary CTA (disabled until file chosen) -->
+        <!-- COMPONENT: button-primary-disabled -->
+        <button id="create-subtitles-btn" data-component-id="button-primary-disabled" data-component-type="button" data-component-variant="primary" type="button" disabled class="inline-flex items-center justify-center gap-gutter-sm px-section py-gutter-md rounded-full bg-surface-muted text-on-surface-muted border border-border cursor-not-allowed transition-colors duration-state-change ease-state-change">
+          <span class="font-label text-label-lg" data-design-text-token="label-lg">Create Subtitles</span>
+        </button>
+
+      </div>
+    </main>
+
+    <!-- SMALL BOTTOM-RIGHT GPU READINESS FLAG -->
+    
+
+    <!-- FIRST-USE DIALOG: AUTOMATIC MODEL DOWNLOAD NOTICE -->
+    <div id="first-use-dialog" class="fixed inset-0 z-20 flex items-center justify-center p-gutter-lg bg-on-canvas/30 backdrop-blur-[2px]">
+      <div role="dialog" aria-modal="true" aria-labelledby="first-use-title" class="w-full max-w-md rounded-lg bg-surface border border-border shadow-md p-gutter-xl flex flex-col gap-gutter-lg">
+        <div class="flex items-start justify-between gap-gutter-md">
+          <div class="w-12 h-12 rounded-full bg-surface-tint text-on-surface-tint flex items-center justify-center shrink-0">
+            <span class="material-symbols-outlined text-[24px]" aria-hidden="true">downloading</span>
+          </div>
+          <button id="close-first-use-btn" type="button" aria-label="Close welcome dialog" class="w-9 h-9 rounded-full flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <div class="flex flex-col gap-gutter-sm">
+          <h2 id="first-use-title" class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">
+            Welcome to SubMaker
+          </h2>
+          <p class="font-body text-body-md text-on-surface-muted text-pretty" data-design-text-token="body-md">
+            The first time you create subtitles, SubMaker will automatically download the required AI models to your computer.
+          </p>
+        </div>
+
+        <div class="p-gutter-md rounded-md bg-canvas border border-border-subtle flex flex-col gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-[18px] text-success shrink-0" aria-hidden="true">check_circle</span>
+            <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Happens automatically — nothing to set up</span>
+          </div>
+          <div class="flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-[18px] text-on-surface-tint shrink-0" aria-hidden="true">lock</span>
+            <span class="font-body text-body-sm text-on-surface" data-design-text-token="body-sm">Runs privately on your device once downloaded</span>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end pt-gutter-xs">
+          <!-- COMPONENT: button-primary -->
+          <button id="accept-first-use-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full sm:w-auto inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-sm rounded-full bg-primary text-on-primary shadow-sm hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change">
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Got it, let&#39;s start</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- HIDDEN BY DEFAULT: ADVANCED SETTINGS SLIDE-OVER DRAWER -->
+    <div id="settings-drawer" hidden class="fixed inset-0 z-30 flex justify-end bg-on-canvas/20">
+      <div class="w-full max-w-md bg-surface h-full border-l border-border shadow-md p-gutter-xl flex flex-col gap-gutter-lg overflow-y-auto">
+        <div class="flex items-center justify-between border-b border-border-subtle pb-gutter-md">
+          <h2 class="font-headline text-headline-md text-on-surface" data-design-text-token="headline-md">Advanced settings</h2>
+          <button id="close-settings-btn" type="button" aria-label="Close settings" class="w-9 h-9 rounded-full flex items-center justify-center text-on-surface-muted hover:bg-surface-muted">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <div class="flex flex-col gap-gutter-md">
+          <!-- Dark Appearance Toggle -->
+          <!-- COMPONENT: toggle-description -->
+          <div data-component-id="toggle-description" data-component-type="toggle" data-component-variant="with-description" class="p-gutter-md rounded-md bg-canvas border border-border-subtle flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col gap-0.5">
+              <label for="drawer-dark-toggle" class="font-body text-body-md text-on-surface cursor-pointer" data-design-text-token="body-md">Dark appearance</label>
+              <span id="drawer-dark-desc" class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Switch to a softer dark canvas.</span>
+            </div>
+            <button id="drawer-dark-toggle" type="button" role="switch" aria-checked="false" aria-describedby="drawer-dark-desc" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full bg-surface-muted border border-border p-0.5 transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <span class="pointer-events-none inline-block h-4 w-4 translate-x-0 rounded-full bg-surface border border-border shadow-sm transition-transform duration-state-change ease-state-change"></span>
+            </button>
+          </div>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="adv-model" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Speech Recognition Model</label>
+            <select id="adv-model" class="rounded-sm border border-border bg-canvas px-gutter-md py-gutter-sm font-mono text-mono-sm text-on-surface">
+              <option selected>ggml-large-v3-turbo-q5_0.bin</option>
+              <option>ggml-medium-q5_0.bin</option>
+            </select>
+          </div>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="adv-llm" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Translation Model (llama-swap)</label>
+            <select id="adv-llm" class="rounded-sm border border-border bg-canvas px-gutter-md py-gutter-sm font-mono text-mono-sm text-on-surface">
+              <option selected>hy-mt2-1.8b-q4_k_m</option>
+              <option>qwen3.5-4b-q4_k_m</option>
+              <option>plamo3-8b</option>
+            </select>
+          </div>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <label for="adv-hf" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">HF_TOKEN (Speaker Diarization)</label>
+            <input id="adv-hf" type="password" value="hf_••••••••••••••••••••" class="rounded-sm border border-border bg-canvas px-gutter-md py-gutter-sm font-mono text-mono-sm text-on-surface">
+          </div>
+
+          <div class="p-gutter-md rounded-md bg-canvas border border-border-subtle flex items-center justify-between">
+            <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Hardware</span>
+            <span class="font-mono text-mono-sm text-on-surface" data-design-text-token="mono-sm">CUDA · RTX 3050 Ti · 3.7 GB Free</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      var chooseBtn = document.getElementById('choose-file-btn');
+      var createBtn = document.getElementById('create-subtitles-btn');
+      var filePill = document.getElementById('selected-file-pill');
+      var emptyCopy = document.getElementById('dropzone-empty-copy');
+      var settingsDrawer = document.getElementById('settings-drawer');
+      var openSettings = document.getElementById('open-settings-btn');
+      var closeSettings = document.getElementById('close-settings-btn');
+      var firstUseDialog = document.getElementById('first-use-dialog');
+      var acceptFirstUse = document.getElementById('accept-first-use-btn');
+      var closeFirstUse = document.getElementById('close-first-use-btn');
+
+      if (firstUseDialog) {
+        var dismissFirstUse = function () {
+          firstUseDialog.setAttribute('hidden', '');
+        };
+        if (acceptFirstUse) acceptFirstUse.addEventListener('click', dismissFirstUse);
+        if (closeFirstUse) closeFirstUse.addEventListener('click', dismissFirstUse);
+      }
+
+      if (chooseBtn && createBtn) {
+        chooseBtn.addEventListener('click', function () {
+          if (filePill) filePill.removeAttribute('hidden');
+          if (emptyCopy) emptyCopy.setAttribute('hidden', '');
+          createBtn.removeAttribute('disabled');
+          createBtn.classList.remove('bg-surface-muted', 'text-on-surface-muted', 'border', 'border-border', 'cursor-not-allowed');
+          createBtn.classList.add('bg-primary', 'text-on-primary', 'shadow-sm', 'hover:bg-primary-hover');
+        });
+      }
+
+      if (openSettings && settingsDrawer) {
+        openSettings.addEventListener('click', function () {
+          settingsDrawer.removeAttribute('hidden');
+        });
+      }
+      var gpuFlag = document.getElementById('gpu-status-flag');
+      if (gpuFlag && settingsDrawer) {
+        gpuFlag.addEventListener('click', function () {
+          settingsDrawer.removeAttribute('hidden');
+        });
+      }
+      if (closeSettings && settingsDrawer) {
+        closeSettings.addEventListener('click', function () {
+          settingsDrawer.setAttribute('hidden', '');
+        });
+      }
+
+      var drawerDarkToggle = document.getElementById('drawer-dark-toggle');
+      if (drawerDarkToggle) {
+        drawerDarkToggle.addEventListener('click', function () {
+          var isDark = drawerDarkToggle.getAttribute('aria-checked') !== 'true';
+          drawerDarkToggle.setAttribute('aria-checked', isDark ? 'true' : 'false');
+          document.documentElement.classList.toggle('dark', isDark);
+          var thumb = drawerDarkToggle.querySelector('span');
+          if (isDark) {
+            drawerDarkToggle.classList.remove('bg-surface-muted', 'border-border');
+            drawerDarkToggle.classList.add('bg-primary', 'border-primary');
+            if (thumb) {
+              thumb.classList.remove('translate-x-0', 'bg-surface', 'border', 'border-border');
+              thumb.classList.add('translate-x-5', 'bg-on-primary');
+            }
+          } else {
+            drawerDarkToggle.classList.remove('bg-primary', 'border-primary');
+            drawerDarkToggle.classList.add('bg-surface-muted', 'border-border');
+            if (thumb) {
+              thumb.classList.remove('translate-x-5', 'bg-on-primary');
+              thumb.classList.add('translate-x-0', 'bg-surface', 'border', 'border-border');
+            }
+          }
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

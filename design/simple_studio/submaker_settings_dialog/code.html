@@ -1,0 +1,371 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SubMaker — Settings</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#F8FAFD',
+        'on-canvas': '#1F1F1F',
+        'surface': '#FFFFFF',
+        'on-surface': '#1F1F1F',
+        'surface-muted': '#F1F3F4',
+        'on-surface-muted': '#5F6368',
+        'surface-tint': '#E8F0FE',
+        'on-surface-tint': '#174EA6',
+        'border': '#DADCE0',
+        'border-subtle': '#E8EAED',
+        'primary': '#1A73E8',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1557B0',
+        'success': '#1E8E3E',
+        'on-success': '#101010',
+        'success-surface': '#E6F4EA',
+        'on-success-surface': '#137333',
+        'warning-dot': '#F9AB00',
+        'warning-surface': '#FEF7E0',
+        'on-warning-surface': '#AB5E00',
+        'error': '#D93025',
+        'on-error': '#FFFFFF',
+        'outline': '#80868B',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    html.dark body,
+    html.dark .bg-canvas { background-color: #13151A !important; color: #F1F3F4 !important; }
+    html.dark .bg-surface { background-color: #1E2128 !important; }
+    html.dark .bg-surface-muted { background-color: #282C35 !important; }
+    html.dark .bg-surface-tint { background-color: #1E3A5F !important; }
+    html.dark .text-on-canvas,
+    html.dark .text-on-surface { color: #F1F3F4 !important; }
+    html.dark .text-on-surface-muted { color: #9AA0A6 !important; }
+    html.dark .text-on-surface-tint { color: #D2E3FC !important; }
+    html.dark .border-border { border-color: #353A45 !important; }
+    html.dark .border-border-subtle { border-color: #2A2E38 !important; }
+    html.dark select,
+    html.dark input[type="password"],
+    html.dark input[type="text"] { color: #F1F3F4 !important; }
+  </style>
+</head>
+<body class="bg-canvas text-on-canvas font-body antialiased selection:bg-surface-tint selection:text-on-surface-tint transition-colors duration-state-change">
+  <div class="min-h-[1024px] flex flex-col bg-canvas relative" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- BACKGROUND: SUBMAKER HOME (SOFTLY DIMMED BEHIND DIALOG) -->
+    <header class="flex items-center justify-between px-gutter-xl py-gutter-lg opacity-50 pointer-events-none select-none" aria-hidden="true">
+      <div class="flex items-center gap-gutter-sm text-on-canvas">
+        <div class="flex items-center justify-center w-9 h-9 rounded-DEFAULT bg-primary text-on-primary shadow-sm">
+          <span class="material-symbols-outlined text-[20px]">subtitles</span>
+        </div>
+        <span class="font-headline text-headline-lg text-on-canvas" data-design-text-token="headline-lg">SubMaker</span>
+      </div>
+      <div class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-surface-muted text-on-surface">
+        <span class="material-symbols-outlined text-[20px]">settings</span>
+        <span class="font-label text-label-md hidden sm:inline">Settings</span>
+      </div>
+    </header>
+
+    <main class="flex-1 flex flex-col items-center justify-center px-gutter-xl pb-section pt-gutter-lg opacity-40 pointer-events-none select-none" aria-hidden="true">
+      <div class="w-full max-w-2xl flex flex-col items-center gap-gutter-xl">
+        <div class="text-center flex flex-col items-center gap-gutter-sm">
+          <h1 class="font-display text-display-lg text-on-canvas">Add subtitles to any video</h1>
+          <p class="font-body text-body-lg text-on-surface-muted max-w-lg">
+            Drop a video or audio file to transcribe and translate it automatically.
+          </p>
+        </div>
+        <div class="w-full rounded-lg bg-surface border-2 border-dashed border-border p-section flex flex-col items-center justify-center gap-gutter-lg text-center">
+          <div class="w-14 h-14 rounded-full bg-surface-tint text-on-surface-tint flex items-center justify-center">
+            <span class="material-symbols-outlined text-[28px]">cloud_upload</span>
+          </div>
+          <p class="font-headline text-headline-md text-on-surface">Drag and drop your file here</p>
+          <div class="inline-flex items-center gap-gutter-sm px-gutter-xl py-gutter-md rounded-full bg-surface-tint text-on-surface-tint">
+            <span class="material-symbols-outlined text-[18px]">folder_open</span>
+            <span class="font-label text-label-lg">Choose a file</span>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- CENTERED SETTINGS DIALOG -->
+    <div class="fixed inset-0 z-30 flex items-center justify-center p-gutter-lg bg-on-canvas/30 backdrop-blur-[2px]">
+      <div role="dialog" aria-modal="true" aria-labelledby="settings-dialog-title" class="w-full max-w-xl max-h-[921px] rounded-lg bg-surface border border-border shadow-md flex flex-col overflow-hidden" data-stitch-vh="max-h-[921px]===max-h-[90vh]">
+        <!-- Dialog Header -->
+        <div class="flex items-start justify-between gap-gutter-md px-gutter-xl py-gutter-lg border-b border-border-subtle">
+          <div class="flex flex-col gap-0.5">
+            <h2 id="settings-dialog-title" class="font-headline text-headline-lg text-on-surface" data-design-text-token="headline-lg">
+              Settings
+            </h2>
+            <p class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">
+              Appearance, AI models, and speaker options for power users.
+            </p>
+          </div>
+          <a href="../submaker-home/SubMakerHome.html" aria-label="Close settings" class="w-9 h-9 rounded-full flex items-center justify-center text-on-surface-muted hover:text-on-surface hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change shrink-0">
+            <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+          </a>
+        </div>
+
+        <!-- Dialog Body -->
+        <div class="flex-1 overflow-y-auto px-gutter-xl py-gutter-lg flex flex-col gap-gutter-xl">
+
+          <!-- Appearance Section (Dark Mode Toggle) -->
+          <section class="flex flex-col gap-gutter-md">
+            <h3 class="font-title text-title-sm text-on-surface-muted uppercase tracking-wider" data-design-text-token="title-sm">
+              Appearance
+            </h3>
+            <div class="p-gutter-lg rounded-md bg-canvas border border-border-subtle">
+              <!-- COMPONENT: toggle-description -->
+              <div data-component-id="toggle-description" data-component-type="toggle" data-component-variant="with-description" class="flex items-center justify-between gap-gutter-lg">
+                <div class="flex items-start gap-gutter-md">
+                  <div class="w-9 h-9 rounded-full bg-surface-tint text-on-surface-tint flex items-center justify-center shrink-0 mt-0.5">
+                    <span id="dark-mode-icon" class="material-symbols-outlined text-[20px]" aria-hidden="true">dark_mode</span>
+                  </div>
+                  <div class="flex flex-col gap-0.5">
+                    <label for="dark-mode-toggle" class="font-body text-body-md text-on-surface font-medium cursor-pointer" data-design-text-token="body-md">
+                      Dark appearance
+                    </label>
+                    <span id="dark-mode-desc" class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">
+                      Switch to a softer dark canvas for night viewing.
+                    </span>
+                  </div>
+                </div>
+                <button id="dark-mode-toggle" type="button" role="switch" aria-checked="false" aria-describedby="dark-mode-desc" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full bg-surface-muted border border-border p-0.5 transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                  <span class="pointer-events-none inline-block h-4 w-4 translate-x-0 rounded-full bg-surface border border-border shadow-sm transition-transform duration-state-change ease-state-change"></span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- AI Models & Reading Speed -->
+          <section class="flex flex-col gap-gutter-md">
+            <h3 class="font-title text-title-sm text-on-surface-muted uppercase tracking-wider" data-design-text-token="title-sm">
+              Models &amp; Subtitles
+            </h3>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="dlg-whisper-model" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">
+                  Speech Recognition (Whisper)
+                </label>
+                <select id="dlg-whisper-model" class="rounded-sm border border-border bg-canvas px-gutter-md py-gutter-sm font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+                  <option selected>ggml-large-v3-turbo-q5_0.bin</option>
+                  <option>ggml-medium-q5_0.bin</option>
+                  <option>ggml-small-q5_1.bin</option>
+                </select>
+              </div>
+
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="dlg-llm-model" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">
+                  Translation Model (llama-swap)
+                </label>
+                <select id="dlg-llm-model" class="rounded-sm border border-border bg-canvas px-gutter-md py-gutter-sm font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+                  <option selected>hy-mt2-1.8b-q4_k_m</option>
+                  <option>qwen3.5-4b-q4_k_m</option>
+                  <option>plamo3-8b</option>
+                  <option>gemma-4-e2b-it-q4_k_m</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="flex flex-col gap-gutter-xs">
+              <label for="dlg-reading-speed" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">
+                Subtitle Reading Speed
+              </label>
+              <select id="dlg-reading-speed" class="rounded-sm border border-border bg-canvas px-gutter-md py-gutter-sm font-body text-body-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+                <option selected>Comfortable (6.0 chars/sec · 18 chars/line)</option>
+                <option>Standard (8.0 chars/sec · 24 chars/line)</option>
+                <option>Keep full translation (Skip shortening)</option>
+              </select>
+            </div>
+          </section>
+
+          <!-- Speaker Diarization -->
+          <section class="flex flex-col gap-gutter-md">
+            <h3 class="font-title text-title-sm text-on-surface-muted uppercase tracking-wider" data-design-text-token="title-sm">
+              Speaker Detection (RTTM)
+            </h3>
+            <div class="flex flex-col gap-gutter-md">
+              <div class="flex flex-col gap-gutter-xs">
+                <label for="dlg-hf-token" class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">
+                  HF_TOKEN (for pyannote speaker diarization)
+                </label>
+                <div class="relative flex items-center">
+                  <input id="dlg-hf-token" type="password" value="hf_••••••••••••••••••••" class="w-full rounded-sm border border-border bg-canvas pl-gutter-md pr-10 py-gutter-sm font-mono text-mono-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary">
+                  <button id="toggle-token-vis" type="button" aria-label="Show or hide token" class="absolute right-2 p-1 rounded-full text-on-surface-muted hover:text-on-surface">
+                    <span class="material-symbols-outlined text-[18px]" aria-hidden="true">visibility</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+                <span class="font-label text-label-md text-on-surface-muted" data-design-text-token="label-md">Speaker formatting</span>
+                <div class="inline-flex rounded-full bg-surface-muted p-0.5 border border-border">
+                  <button type="button" class="px-gutter-md py-1 rounded-full bg-surface text-on-surface shadow-sm font-label text-label-sm" data-design-text-token="label-sm">
+                    Dialogue dashes (- )
+                  </button>
+                  <button type="button" class="px-gutter-md py-1 rounded-full text-on-surface-muted font-label text-label-sm hover:text-on-surface" data-design-text-token="label-sm">
+                    Speaker tags ([S1])
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Local Hardware Status -->
+          <div class="p-gutter-md rounded-md bg-canvas border border-border-subtle flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div class="flex items-center gap-gutter-sm">
+              <span class="w-2 h-2 rounded-full bg-success inline-block" aria-hidden="true"></span>
+              <span class="font-body text-body-sm text-on-surface-muted" data-design-text-token="body-sm">Local Engine Ready</span>
+            </div>
+            <span class="font-mono text-mono-sm text-on-surface" data-design-text-token="mono-sm">CUDA · RTX 3050 Ti · 3.7 GB Free</span>
+          </div>
+
+        </div>
+
+        <!-- Dialog Footer -->
+        <div class="flex items-center justify-between px-gutter-xl py-gutter-lg border-t border-border-subtle bg-canvas">
+          <button id="reset-defaults-btn" type="button" class="px-gutter-md py-gutter-sm rounded-full font-label text-label-md text-on-surface-muted hover:text-on-surface hover:bg-surface-muted transition-colors duration-state-change ease-state-change" data-design-text-token="label-md">
+            Reset to defaults
+          </button>
+
+          <!-- COMPONENT: button-primary -->
+          <a href="../submaker-home/SubMakerHome.html" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-sm rounded-full bg-primary text-on-primary shadow-sm hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change">
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Done</span>
+          </a>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      var darkToggle = document.getElementById('dark-mode-toggle');
+      var darkIcon = document.getElementById('dark-mode-icon');
+      var tokenInput = document.getElementById('dlg-hf-token');
+      var toggleTokenBtn = document.getElementById('toggle-token-vis');
+
+      function applyDarkState(isDark) {
+        if (isDark) {
+          document.documentElement.classList.add('dark');
+        } else {
+          document.documentElement.classList.remove('dark');
+        }
+        if (darkToggle) {
+          darkToggle.setAttribute('aria-checked', isDark ? 'true' : 'false');
+          var thumb = darkToggle.querySelector('span');
+          if (isDark) {
+            darkToggle.classList.remove('bg-surface-muted', 'border-border');
+            darkToggle.classList.add('bg-primary', 'border-primary');
+            if (thumb) {
+              thumb.classList.remove('translate-x-0', 'bg-surface', 'border', 'border-border');
+              thumb.classList.add('translate-x-5', 'bg-on-primary');
+            }
+          } else {
+            darkToggle.classList.remove('bg-primary', 'border-primary');
+            darkToggle.classList.add('bg-surface-muted', 'border-border');
+            if (thumb) {
+              thumb.classList.remove('translate-x-5', 'bg-on-primary');
+              thumb.classList.add('translate-x-0', 'bg-surface', 'border', 'border-border');
+            }
+          }
+        }
+        if (darkIcon) {
+          darkIcon.textContent = isDark ? 'light_mode' : 'dark_mode';
+        }
+      }
+
+      if (darkToggle) {
+        darkToggle.addEventListener('click', function () {
+          var next = darkToggle.getAttribute('aria-checked') !== 'true';
+          applyDarkState(next);
+        });
+      }
+
+      if (toggleTokenBtn && tokenInput) {
+        toggleTokenBtn.addEventListener('click', function () {
+          var isPw = tokenInput.type === 'password';
+          tokenInput.type = isPw ? 'text' : 'password';
+          var icon = toggleTokenBtn.querySelector('span');
+          if (icon) icon.textContent = isPw ? 'visibility_off' : 'visibility';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

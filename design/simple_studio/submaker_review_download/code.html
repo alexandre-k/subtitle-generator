@@ -1,0 +1,321 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SubMaker — Review &amp; Download Subtitles</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#F8FAFD',
+        'on-canvas': '#1F1F1F',
+        'surface': '#FFFFFF',
+        'on-surface': '#1F1F1F',
+        'surface-muted': '#F1F3F4',
+        'on-surface-muted': '#5F6368',
+        'surface-tint': '#E8F0FE',
+        'on-surface-tint': '#174EA6',
+        'border': '#DADCE0',
+        'border-subtle': '#E8EAED',
+        'primary': '#1A73E8',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1557B0',
+        'success': '#1E8E3E',
+        'on-success': '#101010',
+        'success-surface': '#E6F4EA',
+        'on-success-surface': '#137333',
+        'warning-dot': '#F9AB00',
+        'warning-surface': '#FEF7E0',
+        'on-warning-surface': '#AB5E00',
+        'error': '#D93025',
+        'on-error': '#FFFFFF',
+        'outline': '#80868B',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-canvas text-on-canvas font-body antialiased selection:bg-surface-tint selection:text-on-surface-tint">
+  <div class="min-h-[1024px] flex flex-col bg-canvas" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- MINIMAL TOP BAR (Shared Shell) -->
+    <header class="flex items-center justify-between px-gutter-xl py-gutter-lg">
+      <a href="../submaker-home/SubMakerHome.html" class="flex items-center gap-gutter-sm text-on-canvas">
+        <div class="flex items-center justify-center w-9 h-9 rounded-DEFAULT bg-primary text-on-primary shadow-sm">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">subtitles</span>
+        </div>
+        <span class="font-headline text-headline-lg text-on-canvas" data-design-text-token="headline-lg">SubMaker</span>
+      </a>
+
+      <div class="flex items-center gap-gutter-md">
+        <a href="../submaker-home/SubMakerHome.html" class="font-label text-label-md text-on-surface-tint hover:text-primary-hover transition-colors duration-state-change">
+          <span data-design-text-token="label-md">+ Load another file</span>
+        </a>
+
+        <!-- COMPONENT: button-icon -->
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Open Advanced settings" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full text-on-surface-muted hover:text-on-surface hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">settings</span>
+          <span class="font-label text-label-md hidden sm:inline" data-design-text-token="label-md">Settings</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- MAIN REVIEW WORKSPACE -->
+    <main class="flex-1 max-w-5xl w-full mx-auto px-gutter-xl pb-section flex flex-col gap-gutter-lg">
+
+      <!-- Clean Top Action Bar -->
+      <div class="rounded-lg bg-surface border border-border-subtle shadow-sm px-gutter-xl py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+        <!-- Left: Filename & Ready Badge -->
+        <div class="flex items-center gap-gutter-md min-w-0">
+          <div class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-success-surface text-on-success-surface shrink-0">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">check_circle</span>
+            <span class="font-label text-label-sm" data-design-text-token="label-sm">Ready</span>
+          </div>
+          <span class="font-headline text-headline-md text-on-surface truncate" data-design-text-token="headline-md">South Park - S29E03.mkv</span>
+        </div>
+
+        <!-- Center/Right: View Switcher + Search + Download CTA -->
+        <div class="flex flex-wrap items-center gap-gutter-sm">
+          <!-- View Switcher Pill -->
+          <div class="inline-flex p-0.5 rounded-full bg-surface-muted border border-border-subtle" role="tablist" aria-label="Subtitle view">
+            <button type="button" role="tab" aria-selected="true" data-sub-view="both" class="px-gutter-md py-gutter-xs rounded-full bg-surface text-on-surface shadow-sm font-label text-label-md">
+              <span data-design-text-token="label-md">Side by side</span>
+            </button>
+            <button type="button" role="tab" aria-selected="false" data-sub-view="translated" class="px-gutter-md py-gutter-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-md">
+              <span data-design-text-token="label-md">Translation only</span>
+            </button>
+            <button type="button" role="tab" aria-selected="false" data-sub-view="original" class="px-gutter-md py-gutter-xs rounded-full text-on-surface-muted hover:text-on-surface font-label text-label-md">
+              <span data-design-text-token="label-md">Original only</span>
+            </button>
+          </div>
+
+          <!-- Search Box -->
+          <div class="relative">
+            <span class="material-symbols-outlined text-[18px] text-on-surface-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true">search</span>
+            <input id="sub-search" type="search" placeholder="Search lines…" class="w-44 rounded-full bg-surface-muted border-0 pl-9 pr-gutter-md py-gutter-xs font-body text-body-sm text-on-surface placeholder:text-on-surface-muted focus:ring-2 focus:ring-primary">
+          </div>
+
+          <!-- Prominent Blue Download Button -->
+          <!-- COMPONENT: button-with-icon -->
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-sm rounded-full bg-primary text-on-primary shadow-sm hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Download Subtitles (.srt)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Spacious, Readable Subtitle Cards List -->
+      <div id="subtitle-list" class="flex flex-col gap-gutter-sm" aria-label="Editable subtitles">
+
+        <!-- Row 1 -->
+        <article class="rounded-md bg-surface border border-border-subtle shadow-sm px-gutter-xl py-gutter-lg grid grid-cols-1 md:grid-cols-[72px_minmax(0,1fr)_28px] gap-gutter-md items-start hover:border-border transition-colors duration-state-change">
+          <span class="font-mono text-mono-sm tabular-nums text-on-surface-muted pt-1" data-design-text-token="mono-sm">0:08</span>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
+            <p data-col="original" class="font-body text-body-lg text-on-surface-muted" data-design-text-token="body-lg">
+              going down South America and have myself in time.
+            </p>
+            <p data-col="translated" contenteditable="true" class="font-body text-body-lg text-on-surface rounded-sm px-gutter-sm -mx-gutter-sm focus:outline-none focus:bg-surface-tint/40" data-design-text-token="body-lg">
+              南米に行き、時間通りに到着する
+            </p>
+          </div>
+          <div class="flex justify-end pt-1.5"></div>
+        </article>
+
+        <!-- Row 2 -->
+        <article class="rounded-md bg-surface border border-border-subtle shadow-sm px-gutter-xl py-gutter-lg grid grid-cols-1 md:grid-cols-[72px_minmax(0,1fr)_28px] gap-gutter-md items-start hover:border-border transition-colors duration-state-change">
+          <span class="font-mono text-mono-sm tabular-nums text-on-surface-muted pt-1" data-design-text-token="mono-sm">0:12</span>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
+            <p data-col="original" class="font-body text-body-lg text-on-surface-muted" data-design-text-token="body-lg">
+              Friendly faces everywhere, humble folks without temptation.
+            </p>
+            <p data-col="translated" contenteditable="true" class="font-body text-body-lg text-on-surface rounded-sm px-gutter-sm -mx-gutter-sm focus:outline-none focus:bg-surface-tint/40" data-design-text-token="body-lg">
+              どこでも親しみやすく、誘惑のない謙虚な人々。
+            </p>
+          </div>
+          <div class="flex justify-end pt-1.5"></div>
+        </article>
+
+        <!-- Row 3 -->
+        <article class="rounded-md bg-surface border border-border-subtle shadow-sm px-gutter-xl py-gutter-lg grid grid-cols-1 md:grid-cols-[72px_minmax(0,1fr)_28px] gap-gutter-md items-start hover:border-border transition-colors duration-state-change">
+          <span class="font-mono text-mono-sm tabular-nums text-on-surface-muted pt-1" data-design-text-token="mono-sm">0:40</span>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
+            <p data-col="original" class="font-body text-body-lg text-on-surface-muted" data-design-text-token="body-lg">
+              So I say to Wendy, I&#39;m like, &#34;What do you want for your birthday,&#34;
+            </p>
+            <p data-col="translated" contenteditable="true" class="font-body text-body-lg text-on-surface rounded-sm px-gutter-sm -mx-gutter-sm focus:outline-none focus:bg-surface-tint/40" data-design-text-token="body-lg">
+              誕生日に何が欲しい？
+            </p>
+          </div>
+          <div class="flex justify-end pt-1.5"></div>
+        </article>
+
+        <!-- Row 4 (Gentle amber dot tooltip: "A bit fast to read") -->
+        <article class="rounded-md bg-surface border border-border-subtle shadow-sm px-gutter-xl py-gutter-lg grid grid-cols-1 md:grid-cols-[72px_minmax(0,1fr)_28px] gap-gutter-md items-start hover:border-border transition-colors duration-state-change">
+          <span class="font-mono text-mono-sm tabular-nums text-on-surface-muted pt-1" data-design-text-token="mono-sm">0:47</span>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
+            <p data-col="original" class="font-body text-body-lg text-on-surface-muted" data-design-text-token="body-lg">
+              What? Well why the hell does Wendy want anti-aging face cream?
+            </p>
+            <p data-col="translated" contenteditable="true" class="font-body text-body-lg text-on-surface rounded-sm px-gutter-sm -mx-gutter-sm focus:outline-none focus:bg-surface-tint/40" data-design-text-token="body-lg">
+              え？じゃあ、なぜウェンディはエイジングケア化粧品が欲しいの？
+            </p>
+          </div>
+          <div class="flex justify-end pt-2" title="A bit fast to read">
+            <span class="w-2.5 h-2.5 rounded-full bg-warning-dot" role="img" aria-label="A bit fast to read"></span>
+          </div>
+        </article>
+
+        <!-- Row 5 -->
+        <article class="rounded-md bg-surface border border-border-subtle shadow-sm px-gutter-xl py-gutter-lg grid grid-cols-1 md:grid-cols-[72px_minmax(0,1fr)_28px] gap-gutter-md items-start hover:border-border transition-colors duration-state-change">
+          <span class="font-mono text-mono-sm tabular-nums text-on-surface-muted pt-1" data-design-text-token="mono-sm">0:51</span>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
+            <p data-col="original" class="font-body text-body-lg text-on-surface-muted" data-design-text-token="body-lg">
+              I mean, she&#39;s ten.
+            </p>
+            <p data-col="translated" contenteditable="true" class="font-body text-body-lg text-on-surface rounded-sm px-gutter-sm -mx-gutter-sm focus:outline-none focus:bg-surface-tint/40" data-design-text-token="body-lg">
+              つまり、彼女が10歳
+            </p>
+          </div>
+          <div class="flex justify-end pt-1.5"></div>
+        </article>
+
+        <!-- Row 6 (Gentle amber dot tooltip) -->
+        <article class="rounded-md bg-surface border border-border-subtle shadow-sm px-gutter-xl py-gutter-lg grid grid-cols-1 md:grid-cols-[72px_minmax(0,1fr)_28px] gap-gutter-md items-start hover:border-border transition-colors duration-state-change">
+          <span class="font-mono text-mono-sm tabular-nums text-on-surface-muted pt-1" data-design-text-token="mono-sm">0:53</span>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg">
+            <p data-col="original" class="font-body text-body-lg text-on-surface-muted" data-design-text-token="body-lg">
+              That&#39;s what I said. It&#39;s crazy, bro. All these girls at school are trying
+            </p>
+            <p data-col="translated" contenteditable="true" class="font-body text-body-lg text-on-surface rounded-sm px-gutter-sm -mx-gutter-sm focus:outline-none focus:bg-surface-tint/40" data-design-text-token="body-lg">
+              それが私の言ったことだ。馬鹿げてるよ、兄弟。学校
+            </p>
+          </div>
+          <div class="flex justify-end pt-2" title="A bit fast to read">
+            <span class="w-2.5 h-2.5 rounded-full bg-warning-dot" role="img" aria-label="A bit fast to read"></span>
+          </div>
+        </article>
+
+      </div>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      // View switcher
+      var viewTabs = document.querySelectorAll('[data-sub-view]');
+      viewTabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          var mode = tab.getAttribute('data-sub-view');
+          viewTabs.forEach(function (t) {
+            var active = t === tab;
+            t.setAttribute('aria-selected', String(active));
+            t.classList.toggle('bg-surface', active);
+            t.classList.toggle('text-on-surface', active);
+            t.classList.toggle('shadow-sm', active);
+            t.classList.toggle('text-on-surface-muted', !active);
+          });
+          document.querySelectorAll('[data-col="original"]').forEach(function (el) {
+            if (mode === 'translated') el.setAttribute('hidden', '');
+            else el.removeAttribute('hidden');
+          });
+          document.querySelectorAll('[data-col="translated"]').forEach(function (el) {
+            if (mode === 'original') el.setAttribute('hidden', '');
+            else el.removeAttribute('hidden');
+          });
+        });
+      });
+
+      // Search filter
+      var search = document.getElementById('sub-search');
+      var list = document.getElementById('subtitle-list');
+      if (search && list) {
+        search.addEventListener('input', function () {
+          var q = search.value.trim().toLowerCase();
+          list.querySelectorAll('article').forEach(function (card) {
+            var text = card.textContent.toLowerCase();
+            if (!q || text.indexOf(q) !== -1) card.removeAttribute('hidden');
+            else card.setAttribute('hidden', '');
+          });
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

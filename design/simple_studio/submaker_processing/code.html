@@ -1,0 +1,226 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SubMaker — Creating Subtitles</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'canvas': '#F8FAFD',
+        'on-canvas': '#1F1F1F',
+        'surface': '#FFFFFF',
+        'on-surface': '#1F1F1F',
+        'surface-muted': '#F1F3F4',
+        'on-surface-muted': '#5F6368',
+        'surface-tint': '#E8F0FE',
+        'on-surface-tint': '#174EA6',
+        'border': '#DADCE0',
+        'border-subtle': '#E8EAED',
+        'primary': '#1A73E8',
+        'on-primary': '#FFFFFF',
+        'primary-hover': '#1557B0',
+        'success': '#1E8E3E',
+        'on-success': '#101010',
+        'success-surface': '#E6F4EA',
+        'on-success-surface': '#137333',
+        'warning-dot': '#F9AB00',
+        'warning-surface': '#FEF7E0',
+        'on-warning-surface': '#AB5E00',
+        'error': '#D93025',
+        'on-error': '#FFFFFF',
+        'outline': '#80868B',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Inter"', 'sans-serif'],
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'mono': ['"JetBrains Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.02em', fontWeight: '600' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'headline-md': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-md': ['15px', { lineHeight: '22px', letterSpacing: '0em', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.01em', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '18px', letterSpacing: '0em', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-canvas text-on-canvas font-body antialiased selection:bg-surface-tint selection:text-on-surface-tint">
+  <div class="min-h-[1024px] flex flex-col bg-canvas" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- MINIMAL TOP BAR (Shared Shell) -->
+    <header class="flex items-center justify-between px-gutter-xl py-gutter-lg">
+      <a href="../submaker-home/SubMakerHome.html" class="flex items-center gap-gutter-sm text-on-canvas">
+        <div class="flex items-center justify-center w-9 h-9 rounded-DEFAULT bg-primary text-on-primary shadow-sm">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">subtitles</span>
+        </div>
+        <span class="font-headline text-headline-lg text-on-canvas" data-design-text-token="headline-lg">SubMaker</span>
+      </a>
+
+      <div class="flex items-center gap-gutter-sm">
+        <!-- COMPONENT: button-icon -->
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Open Advanced settings" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full text-on-surface-muted hover:text-on-surface hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-[20px]" aria-hidden="true">settings</span>
+          <span class="font-label text-label-md hidden sm:inline" data-design-text-token="label-md">Settings</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- CENTERED CALM PROCESSING CARD -->
+    <main class="flex-1 flex flex-col items-center justify-center px-gutter-xl pb-section">
+      <div class="w-full max-w-xl flex flex-col items-center gap-gutter-xl">
+
+        <!-- COMPONENT: card-elevated -->
+        <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="w-full rounded-lg bg-surface border border-border-subtle shadow-sm p-section flex flex-col items-center gap-gutter-xl text-center">
+          <!-- File Chip -->
+          <div class="inline-flex items-center gap-gutter-sm px-gutter-lg py-gutter-xs rounded-full bg-surface-muted text-on-surface">
+            <span class="material-symbols-outlined text-[18px] text-primary" aria-hidden="true">movie</span>
+            <span class="font-label text-label-md" data-design-text-token="label-md">South Park - S29E03 - You Like That.mkv</span>
+          </div>
+
+          <!-- Friendly Status Message -->
+          <div class="flex flex-col items-center gap-gutter-xs">
+            <h1 class="font-headline text-headline-lg text-on-canvas" data-design-text-token="headline-lg">
+              Translating into Japanese…
+            </h1>
+            <p class="font-body text-body-md text-on-surface-muted" data-design-text-token="body-md">
+              About 1 minute left
+            </p>
+          </div>
+
+          <!-- Single Smooth Progress Bar -->
+          <div class="w-full flex flex-col gap-gutter-md">
+            <div class="w-full h-2.5 rounded-full bg-surface-muted overflow-hidden">
+              <div class="h-full w-[68%] rounded-full bg-primary"></div>
+            </div>
+
+            <!-- Plain-English Milestones -->
+            <div class="flex items-center justify-between text-left gap-gutter-sm">
+              <span class="inline-flex items-center gap-1 font-label text-label-sm text-on-success-surface" data-design-text-token="label-sm">
+                <span class="material-symbols-outlined text-[15px]" aria-hidden="true">check_circle</span>
+                <span>Listening to your video</span>
+              </span>
+              <span class="font-label text-label-sm text-primary" data-design-text-token="label-sm">
+                Translating into Japanese
+              </span>
+              <span class="font-label text-label-sm text-on-surface-muted" data-design-text-token="label-sm">
+                Making subtitles easy to read
+              </span>
+            </div>
+          </div>
+
+          <!-- Quiet Cancel Link -->
+          <a href="../submaker-home/SubMakerHome.html" class="font-label text-label-md text-on-surface-muted hover:text-on-surface transition-colors duration-state-change">
+            <span data-design-text-token="label-md">Cancel</span>
+          </a>
+        </article>
+
+        <!-- Tiny Collapsed Technical Details Toggle -->
+        <div class="w-full flex flex-col items-center gap-gutter-md">
+          <button id="tech-toggle-btn" type="button" aria-expanded="false" class="inline-flex items-center gap-1 font-label text-label-sm text-on-surface-muted hover:text-on-surface transition-colors duration-state-change">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">expand_more</span>
+            <span data-design-text-token="label-sm">Show technical details</span>
+          </button>
+
+          <div id="tech-details-panel" hidden class="w-full rounded-md bg-surface border border-border p-gutter-lg text-left">
+            <pre class="font-mono text-mono-sm text-on-surface-muted overflow-x-auto leading-relaxed">VRAM Handoff: Whisper unloaded (ggml-large-v3-turbo-q5_0.bin) -&gt; LLM active
+Audio decode (ffmpeg) : 9.45s (22.3 min audio)
+Transcribing (CUDA)   : 1m 40.29s (13.3x real time)
+Gap rescue (Pass 2)   : 20.70s (+68 cues)
+Translating           : hy-mt2-1.8b-q4_k_m (327 / 417 cues)</pre>
+          </div>
+        </div>
+
+      </div>
+    </main>
+
+  </div>
+
+  <script>
+    (function () {
+      var btn = document.getElementById('tech-toggle-btn');
+      var panel = document.getElementById('tech-details-panel');
+      if (btn && panel) {
+        btn.addEventListener('click', function () {
+          var isHidden = panel.hasAttribute('hidden');
+          if (isHidden) {
+            panel.removeAttribute('hidden');
+            btn.setAttribute('aria-expanded', 'true');
+            btn.querySelector('span:last-child').textContent = 'Hide technical details';
+          } else {
+            panel.setAttribute('hidden', '');
+            btn.setAttribute('aria-expanded', 'false');
+            btn.querySelector('span:last-child').textContent = 'Show technical details';
+          }
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
