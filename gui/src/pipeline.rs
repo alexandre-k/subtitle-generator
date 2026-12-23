@@ -1083,7 +1083,22 @@ impl PipelineManager {
                     cmd.env("HF_TOKEN", tok);
                 }
 
-                match run_streaming_command(cmd, t0, &state_arc, &events_tx, &mut cancel_rx).await {
+                let mut diar_cmd_args = Vec::with_capacity(diar_args.len() + 1);
+                diar_cmd_args.push(diarize_script.to_string_lossy().into_owned());
+                diar_cmd_args.extend(diar_args.iter().cloned());
+                let diar_preview = format_command_for_log("bash", &diar_cmd_args);
+
+                match run_streaming_command(
+                    cmd,
+                    "diarize",
+                    &diar_preview,
+                    t0,
+                    &state_arc,
+                    &events_tx,
+                    &mut cancel_rx,
+                )
+                .await
+                {
                     CommandOutcome::Success => {
                         active_rttm = Some(out_rttm);
                     }
@@ -1105,7 +1120,20 @@ impl PipelineManager {
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped());
 
-                match run_streaming_command(cmd, t0, &state_arc, &events_tx, &mut cancel_rx).await {
+                let subs_bin_str = subs_bin.to_string_lossy().into_owned();
+                let subs_preview = format_command_for_log(&subs_bin_str, &args);
+
+                match run_streaming_command(
+                    cmd,
+                    "subs-rs",
+                    &subs_preview,
+                    t0,
+                    &state_arc,
+                    &events_tx,
+                    &mut cancel_rx,
+                )
+                .await
+                {
                     CommandOutcome::Success => {}
                     CommandOutcome::Cancelled => {
                         cancelled = true;
@@ -1203,9 +1231,59 @@ enum CommandOutcome {
     Failed(String),
 }
 
+fn format_command_for_log(program: &str, args: &[String]) -> String {
+    let mut parts = Vec::with_capacity(args.len() + 1);
+    parts.push(program);
+    let mut redact_next = false;
+    for arg in args {
+        if redact_next {
+            parts.push("***");
+            redact_next = false;
+        } else if arg == "--llm-key" {
+            parts.push(arg.as_str());
+            redact_next = true;
+        } else if arg.starts_with("--llm-key=") {
+            parts.push("--llm-key=***");
+        } else {
+            parts.push(arg.as_str());
+        }
+    }
+    parts.join(" ")
+}
+
+fn extract_failure_summary(logs: &[String], status_desc: &str) -> String {
+    const KEYWORDS: &[&str] = &[
+        "subs-rs:",
+        "error",
+        "failed",
+        "exception",
+        "not found",
+        "missing",
+        "hf_token",
+        "permission denied",
+        "no such file",
+    ];
+    let is_content_line = |l: &&String| {
+        let t = l.trim();
+        !t.is_empty() && !t.starts_with("$ ")
+    };
+    if let Some(matched) = logs.iter().rev().filter(is_content_line).find(|l| {
+        let lower = l.to_ascii_lowercase();
+        KEYWORDS.iter().any(|kw| lower.contains(kw))
+    }) {
+        return matched.clone();
+    }
+    logs.iter()
+        .rev()
+        .find(is_content_line)
+        .cloned()
+        .unwrap_or_else(|| format!("exited with {status_desc}"))
+}
+
 async fn read_stream_chunks<R: AsyncRead + Unpin>(
     mut reader: R,
-    tx: tokio::sync::mpsc::UnboundedSender<String>,
+    is_stderr: bool,
+    tx: tokio::sync::mpsc::UnboundedSender<(bool, String)>,
 ) {
     let mut buf = [0u8; 2048];
     let mut pending = Vec::new();
@@ -1218,7 +1296,7 @@ async fn read_stream_chunks<R: AsyncRead + Unpin>(
                         if !pending.is_empty() {
                             let line = String::from_utf8_lossy(&pending).into_owned();
                             pending.clear();
-                            let _ = tx.send(line);
+                            let _ = tx.send((is_stderr, line));
                         }
                     } else {
                         pending.push(b);
@@ -1230,30 +1308,47 @@ async fn read_stream_chunks<R: AsyncRead + Unpin>(
     }
     if !pending.is_empty() {
         let line = String::from_utf8_lossy(&pending).into_owned();
-        let _ = tx.send(line);
+        let _ = tx.send((is_stderr, line));
     }
 }
 
 async fn run_streaming_command(
     mut cmd: Command,
+    tag: &str,
+    cmd_preview: &str,
     t0: Instant,
     state_arc: &Arc<Mutex<PipelineState>>,
     events_tx: &broadcast::Sender<ServerEvent>,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> CommandOutcome {
+    eprintln!("[{tag}] $ {cmd_preview}");
+    let cmd_log_line = format!("$ {cmd_preview}");
+    {
+        let mut st = state_arc.lock().await;
+        st.logs.push(cmd_log_line.clone());
+        if st.logs.len() > 250 {
+            let drain = st.logs.len() - 250;
+            st.logs.drain(0..drain);
+        }
+    }
+    let _ = events_tx.send(ServerEvent::PipelineLog { line: cmd_log_line });
+
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return CommandOutcome::Failed(format!("could not spawn process: {e}")),
+        Err(e) => {
+            eprintln!("[{tag}] could not spawn process: {e}");
+            return CommandOutcome::Failed(format!("could not spawn process: {e}"));
+        }
     };
 
     let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel();
     if let Some(stdout) = child.stdout.take() {
         let tx = line_tx.clone();
-        tokio::spawn(async move { read_stream_chunks(stdout, tx).await });
+        tokio::spawn(async move { read_stream_chunks(stdout, false, tx).await });
     }
     if let Some(stderr) = child.stderr.take() {
         let tx = line_tx.clone();
-        tokio::spawn(async move { read_stream_chunks(stderr, tx).await });
+        tokio::spawn(async move { read_stream_chunks(stderr, true, tx).await });
     }
     drop(line_tx);
 
@@ -1267,7 +1362,12 @@ async fn run_streaming_command(
             }
             maybe_line = line_rx.recv() => {
                 match maybe_line {
-                    Some(line) => {
+                    Some((is_stderr, line)) => {
+                        if is_stderr {
+                            eprintln!("[{tag}] {line}");
+                        } else {
+                            println!("[{tag}] {line}");
+                        }
                         let snapshot = {
                             let mut st = state_arc.lock().await;
                             st.elapsed_secs = t0.elapsed().as_secs_f64();
@@ -1286,14 +1386,9 @@ async fn run_streaming_command(
     match child.wait().await {
         Ok(status) if status.success() => CommandOutcome::Success,
         Ok(status) => {
+            eprintln!("[{tag}] exited with {status}");
             let st = state_arc.lock().await;
-            let last_err = st
-                .logs
-                .iter()
-                .rev()
-                .find(|l| l.starts_with("subs-rs:") || l.contains("error") || l.contains("failed"))
-                .cloned()
-                .unwrap_or_else(|| format!("exited with {status}"));
+            let last_err = extract_failure_summary(&st.logs, &status.to_string());
             CommandOutcome::Failed(last_err)
         }
         Err(e) => CommandOutcome::Failed(format!("wait failed: {e}")),
@@ -1557,5 +1652,51 @@ mod tests {
 
         parse_cli_line(&mut st, "-> /movies/a.ja.srt");
         assert_eq!(st.output_srt_path.as_deref(), Some("/movies/a.ja.srt"));
+    }
+
+    #[test]
+    fn format_command_for_log_redacts_llm_key() {
+        let args = vec![
+            "movie.mp4".into(),
+            "--to".into(),
+            "ja".into(),
+            "--llm-key".into(),
+            "sk-secret-value".into(),
+            "--llm-key=sk-inline-secret".into(),
+        ];
+        let formatted = format_command_for_log("subs-rs", &args);
+        assert!(formatted.contains("--llm-key ***"));
+        assert!(formatted.contains("--llm-key=***"));
+        assert!(!formatted.contains("sk-secret-value"));
+        assert!(!formatted.contains("sk-inline-secret"));
+    }
+
+    #[test]
+    fn extract_failure_summary_finds_case_insensitive_errors_and_falls_back() {
+        let logs = vec![
+            "$ bash scripts/diarize_rttm.sh movie.mp4".into(),
+            "==> Extracting 16 kHz mono WAV".into(),
+            "HF_TOKEN is required for pyannote.audio".into(),
+            "done cleaning up".into(),
+        ];
+        assert_eq!(
+            extract_failure_summary(&logs, "exit status: 1"),
+            "HF_TOKEN is required for pyannote.audio"
+        );
+
+        let generic = vec![
+            "$ bash scripts/diarize_rttm.sh movie.mp4".into(),
+            "unexpected state 42".into(),
+        ];
+        assert_eq!(
+            extract_failure_summary(&generic, "exit status: 1"),
+            "unexpected state 42"
+        );
+
+        let cmd_only = vec!["$ bash scripts/diarize_rttm.sh movie.mp4".into()];
+        assert_eq!(
+            extract_failure_summary(&cmd_only, "exit status: 1"),
+            "exited with exit status: 1"
+        );
     }
 }

@@ -445,6 +445,9 @@
       errBanner.hidden = false;
       errBanner.textContent = ps.error || "The subtitle job did not finish.";
       cancelBtn.textContent = "Back to start";
+      $("tech-details-panel").hidden = false;
+      $("tech-toggle-btn").setAttribute("aria-expanded", "true");
+      $("tech-toggle-label").textContent = "Hide technical details";
     } else if (ps.status === "cancelled") {
       state.pipelineRunning = false;
       errBanner.hidden = true;
