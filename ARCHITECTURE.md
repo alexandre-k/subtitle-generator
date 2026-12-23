@@ -7,15 +7,17 @@ Compact technical specification for `subs-rs` (keep `ARCHITECTURE.md` + `STATUS.
 - `src/main.rs`: CLI, `ffmpeg` audio loader, time-range slicing, Whisper Pass 1 + Pass 2 gap rescue (scoped with `GpuVramGuard`), segment hallucination filtering, `merge_split_numbers`, RTTM onset tightening & diarization (`parse_rttm`, `tighten_words_with_rttm`, `assign_speakers`), balanced orphan-free cue builder (`build_cues_with_turns`), SRT writer, `TimedStep` + `fmt_dur`, unit tests.
 - `src/gpu.rs`: Cross-process advisory GPU lock (`$SUBS_RS_GPU_LOCK` / `$HOME/.cache/subs-rs/gpu-vram.lock`) and synchronous local `llama-swap` unload/pause/resume guard (`GpuVramGuard`, `acquire_for_whisper`, `acquire_lock_only`, `unload_llama_swap`), unit tests.
 - `src/translate.rs`: OpenAI-compatible (`llama-swap`) HTTP client via `reqwest::blocking::Client`, SRT parser, model discovery/alias resolution, `HyMt`/`PlamoTranslate`/`Chat` pipelines, sentence-group merging/re-splitting, dialogue & `[S<n>]` label preservation, tightened reading-speed budgets, script-aware wrapping, unit tests.
-- `scripts/diarize_rttm.sh`: Helper extracting matching 16 kHz mono WAV (with optional `--start`/`--duration`/`--end`), acquiring the shared GPU lock and unloading local `llama-swap`, and generating RTTM via `pyannote.audio` or `sherpa-onnx`.
+- `scripts/diarize_rttm.sh`: Helper extracting matching 16 kHz mono WAV (with optional `--start`/`--duration`/`--end`), acquiring the shared GPU lock and unloading local `llama-swap`, and generating RTTM via DiariZen (default, token-free, `--batch-size 8`, OOM -> smaller batch -> CPU), `sherpa-onnx` Python API (CPU, models from GitHub releases), or legacy `pyannote.audio` 3.1 (`HF_TOKEN`).
+- `scripts/setup_diarize.sh`: One-time DiariZen venv (`~/.venvs/diarizen`, Python 3.10 via `uv`, torch 2.1.1 cu121, pinned DiariZen commit) + optional `sherpa-onnx`, model prefetch.
 - `setup.sh` (152 lines): Host-preflighted Distrobox `cuda-dev` provisioning, readiness log streaming, host Cargo-config isolation, CUDA build, model download, toolbox-safe `~/.local/bin/subs-rs` wrapper (with `SUBS_RS_LAUNCH_NS` and `flatpak-spawn --host`/`distrobox-host-exec` fallback), host `ffmpeg` `eac3` warning, and stage/total timing.
 
 ## Data Pipeline
 ```text
 Video/Audio -> load_audio() (ffmpeg f32le 16kHz mono, -map, optional dynaudnorm)
             -> WhisperContext/State: Pass 1 + Pass 2 gap rescue [dropped here for VRAM]
-            -> tokens_to_words() -> merge_split_numbers() -> [assign_speakers(RTTM)]
-            -> build_cues_with_turns() -> suspicious-zero warn -> (save <stem>.srt if --to)
+            -> tokens_to_words() -> merge_split_numbers() -> drop_words_outside_speech(VAD ∪ RTTM)
+            -> [assign_speakers(RTTM)] -> build_cues_with_turns() (+ merge_dialogue_turns)
+            -> suspicious-zero warn -> (save <stem>.srt if --to)
   OR  .srt  -> translate::parse_srt()
   [if --to] -> translate_and_shorten() (group_into_sentences -> llama-swap /v1 -> split_translated_group -> shorten)
             -> wrap_cue_text(max_lines) -> format_srt() -> write <stem>.<lang>.srt
@@ -30,6 +32,8 @@ Video/Audio -> load_audio() (ffmpeg f32le 16kHz mono, -map, optional dynaudnorm)
 - `no_space_script(s)` (`pub(crate)`): Matches Ja/Zh (`0x3040..=0x30FF`, `0x4E00..=0x9FFF`, `0x3400..=0x4DBF`, `0xF900..=0xFAFF`) and Th/Km/Lo/My (`0x0E00..=0x0E7F`, `0x1780..=0x17FF`, `0x0E80..=0x0EFF`, `0x1000..=0x109F`). Hangul excluded (uses spaces).
 - `tokens_to_words` / `merge_split_numbers` / `find_suspicious_zero_cues`: Tracks `char::is_whitespace` (incl. `\u{202F}`), merges split thousands groups (`"1" + "\u{202F}000" -> "1000"`, `"1," + "000" -> "1,000"`) without touching sentence-ending years (`"1980."`), and warns on standalone `"000"` / `",000"` / `".000"` (up to 10 timestamps).
 - `parse_rttm` / `assign_speakers`: Validates `--diarize-rttm` before Whisper; parses sorted `(start, end, speaker)` rows; assigns words by max summed overlap, `<= 0.5s` midpoint drift fallback, `last_spk` continuity, and single-word flicker smoothing (`< 0.35s`, neighbor gaps `< 0.3s`).
+- `detect_speech_vad` / `combine_speech` / `drop_words_outside_speech`: Silero VAD via `WhisperVadContext` (CPU; threshold `0.35`, min speech `150ms`, min silence `300ms`, pad `200ms`) unioned with RTTM speech; words keep if `>= 25%` (any overlap for `< 0.25s` words) touches speech padded `0.3s`. Same intervals gate segments (`seg_overlaps_speech`) and Pass 2 windows; Pass 2 uses `temperature_inc = 0`. `--no-vad` disables; debug WAVs only with `SUBS_RS_DEBUG_WAV=1`.
+- `merge_dialogue_turns`: After orphan absorption, merges two adjacent single-speaker cues from different speakers into `- a\n- b` when both end an utterance, each fits `max_chars`, gap `<= 1.2s`, span `<= min(1.5 * max_secs, 7s)`, the first does not continue an earlier sentence, and `--speaker-labels`/`--no-speaker-dashes`/`--max-lines 1` are off.
 - `build_cues_with_turns` / `rescue_missing_gaps` / `enforce_cue_timing`: Flushes on `pause > cue_gap`, `dur > max_secs`, sentence end (ignoring ellipses & abbreviations) on `pause >= turn_gap` or last line, and speaker changes (`pause >= turn_gap`, last line, `--no-speaker-dashes`, `--speaker-labels`, or `--max-lines 1`); else inserts `- ` turns when fitting `max_chars`. Shares one `speaker_map` (`[S1]`, `[S2]`, ...) across Pass 1 and Pass 2.
 - `default_output_path`: Strips trailing lang suffix only on `.srt` inputs (`movie.en.srt` + `--to ja` -> `movie.ja.srt`); preserves dots in media stems (`movie.2020.mp4` -> `movie.2020.en.srt`).
 - `run` / `TimedStep` / `fmt_dur`: Declares `GpuVramGuard` before `WhisperContext`/`WhisperState` so Whisper VRAM frees before resuming `llama-swap` and releasing `gpu-vram.lock`; acquires GPU lock during local `--to` translation (with optional `--unload-llm-after`); records per-step durations and prints a final `Timing:` + `Total` breakdown.

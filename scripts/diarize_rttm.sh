@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # diarize_rttm.sh: Extract a 16 kHz mono WAV matching subs-rs --audio-stream and
-# generate a standard RTTM speaker diarization file using pyannote.audio or sherpa-onnx.
+# generate a standard RTTM speaker diarization file using DiariZen (default, no Hugging Face token),
+# sherpa-onnx (CPU, no token), or pyannote.audio 3.1 (gated, needs HF_TOKEN).
 #
 # Usage:
+#   ./scripts/setup_diarize.sh            # one-time DiariZen install (no token)
 #   ./scripts/diarize_rttm.sh movie.mp4
-#   ./scripts/diarize_rttm.sh movie.mkv --audio-stream 1 --backend pyannote --min-speakers 2 --max-speakers 8
+#   ./scripts/diarize_rttm.sh movie.mkv --audio-stream 1 --min-speakers 2 --max-speakers 8
 #   ./scripts/diarize_rttm.sh movie.mp4 --duration 10m
 #   ./scripts/diarize_rttm.sh movie.mp4 --start 25:00 --duration 10m
-#   ./scripts/diarize_rttm.sh movie.mp4 --backend sherpa-onnx --model-dir /path/to/sherpa-diar-models
+#   ./scripts/diarize_rttm.sh movie.mp4 --backend sherpa-onnx
 set -euo pipefail
 
 usage() {
@@ -23,22 +25,30 @@ Options:
   --start, --from <TIME>    Start timestamp (e.g. 10:00, 01:15:30, 10m, 600); RTTM times stay media-synced
   --duration <TIME>         Duration to diarize from --start (e.g. 10m, 10:00, 600; conflicts with --end)
   --end <TIME>              End timestamp (e.g. 20:00, 01:25:30, 20m; conflicts with --duration)
-  --backend <NAME>          pyannote (default) or sherpa-onnx
+  --backend <NAME>          diarizen (default), sherpa-onnx, or pyannote
   --min-speakers <N>        Optional minimum speaker hint (reduces music/SFX drift)
   --max-speakers <N>        Optional maximum speaker hint (reduces fragmentation)
-  --device <MODE>           pyannote device: auto (default), cuda, mps, or cpu
+                            (sherpa-onnx: equal min/max fixes the speaker count)
+  --device <MODE>           auto (default), cuda, mps, or cpu (diarizen/pyannote)
+  --model <REPO>            DiariZen model (default: BUT-FIT/diarizen-wavlm-large-s80-md-v2)
+  --batch-size <N>          DiariZen batch size (default: 8; keeps peak VRAM low on 4 GB GPUs)
+  --cluster-threshold <F>   sherpa-onnx clustering threshold (default: 0.5; lower = more speakers)
   --llm-url <URL>           Local llama-swap URL to unload before GPU diarization (default: $LLM_URL or http://127.0.0.1:${LLM_PORT:-9931})
   --no-unload-llm           Skip unloading local llama-swap before GPU diarization
-  --model-dir <DIR>         Model directory for sherpa-onnx backend
+  --model-dir <DIR>         sherpa-onnx model directory (default: ~/.cache/subs-rs/sherpa-onnx,
+                            downloaded automatically from the sherpa-onnx GitHub releases)
   --keep-wav                Keep the extracted temporary 16 kHz mono WAV
   -h, --help                Show this help and exit
 
 Backends:
-  pyannote     Requires Python + `pyannote.audio` and HF_TOKEN for gated model
-               `pyannote/speaker-diarization-3.1`. Runs on GPU or CPU.
-  sherpa-onnx  CPU-only, lightweight, zero Python. NOTE: CLI flags can vary across
-               sherpa-onnx releases; verify placeholders with
-               `sherpa-onnx-offline-speaker-diarization --help` before running.
+  diarizen     DiariZen WavLM-Large-s80-v2 (BUT-FIT). Most accurate open model; public weights,
+               no Hugging Face token. GPU (well under 4 GB VRAM at batch 8; prints its peak) or CPU.
+               Install once with ./scripts/setup_diarize.sh (venv: ~/.venvs/diarizen).
+               Model weights are CC BY-NC 4.0 (non-commercial use).
+  sherpa-onnx  CPU-only and lightweight (pip install sherpa-onnx). Uses the ONNX export of
+               pyannote segmentation-3.0 + WeSpeaker ResNet34 embeddings from GitHub, no token.
+  pyannote     Legacy: needs `pyannote.audio` and HF_TOKEN for the gated model
+               `pyannote/speaker-diarization-3.1`.
 EOF
 }
 
@@ -126,7 +136,7 @@ AUDIO_STREAM=""
 START_RAW=""
 DURATION_RAW=""
 END_RAW=""
-BACKEND="pyannote"
+BACKEND="diarizen"
 MIN_SPEAKERS=""
 MAX_SPEAKERS=""
 DEVICE="auto"
@@ -134,6 +144,9 @@ LLM_URL_OPT="${LLM_URL:-http://127.0.0.1:${LLM_PORT:-9931}}"
 NO_UNLOAD_LLM=0
 MODEL_DIR=""
 KEEP_WAV=0
+DIARIZEN_MODEL="${DIARIZEN_MODEL:-BUT-FIT/diarizen-wavlm-large-s80-md-v2}"
+BATCH_SIZE=8
+CLUSTER_THRESHOLD="0.5"
 
 unload_local_llama_swap() {
   local raw_url="$1"
@@ -168,6 +181,23 @@ unload_local_llama_swap() {
     tries=$((tries + 1))
   done
   echo "diarize_rttm.sh: warning: timed out waiting for llama-swap to release GPU VRAM" >&2
+}
+
+# Take the GPU lock shared with subs-rs (Whisper) and `llm tui`, and unload local llama-swap, so the
+# diarizer never shares the 4 GB of VRAM with another model. The lock is held until this script exits.
+acquire_gpu() {
+  local lock="${SUBS_RS_GPU_LOCK:-${HOME:-/tmp}/.cache/subs-rs/gpu-vram.lock}"
+  mkdir -p "$(dirname "$lock")" 2>/dev/null || true
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$lock"
+    if ! flock -n 9; then
+      echo "==> Waiting for another GPU job to release $lock ..."
+      flock 9
+    fi
+  fi
+  if (( ! NO_UNLOAD_LLM )); then
+    unload_local_llama_swap "$LLM_URL_OPT"
+  fi
 }
 
 while (( $# > 0 )); do
@@ -222,6 +252,18 @@ while (( $# > 0 )); do
       ;;
     --model-dir)
       MODEL_DIR="${2:?missing value for $1}"
+      shift 2
+      ;;
+    --model)
+      DIARIZEN_MODEL="${2:?missing value for $1}"
+      shift 2
+      ;;
+    --batch-size)
+      BATCH_SIZE="${2:?missing value for $1}"
+      shift 2
+      ;;
+    --cluster-threshold)
+      CLUSTER_THRESHOLD="${2:?missing value for $1}"
       shift 2
       ;;
     --keep-wav)
@@ -314,6 +356,108 @@ FFMPEG_ARGS+=(-vn -ac 1 -ar 16000 -c:a pcm_s16le "$WAV")
 ffmpeg "${FFMPEG_ARGS[@]}"
 
 case "$BACKEND" in
+  diarizen)
+    DIARIZEN_PY="${DIARIZEN_PYTHON:-${DIARIZEN_VENV:-$HOME/.venvs/diarizen}/bin/python}"
+    if [[ ! -x "$DIARIZEN_PY" ]]; then
+      echo "diarize_rttm.sh: DiariZen is not installed ($DIARIZEN_PY not found)." >&2
+      echo "  Run once: ./scripts/setup_diarize.sh   (no Hugging Face token needed)" >&2
+      exit 1
+    fi
+    case "${DEVICE,,}" in
+      auto|cuda|cpu) ;;
+      mps)
+        echo "==> DiariZen has no Apple MPS support; running on CPU"
+        DEVICE="cpu"
+        ;;
+      *)
+        echo "diarize_rttm.sh: unsupported --device '$DEVICE' (expected: auto, cuda, mps, or cpu)" >&2
+        exit 1
+        ;;
+    esac
+    DIAR_ENV=()
+    if [[ "${DEVICE,,}" == "cpu" ]]; then
+      # DiariZenPipeline always picks cuda:0 when it is visible, so hide the GPU for --device cpu.
+      DIAR_ENV+=(CUDA_VISIBLE_DEVICES="")
+    else
+      acquire_gpu
+    fi
+    echo "==> Running DiariZen diarization ($DIARIZEN_MODEL) -> $OUT ..."
+    env "${DIAR_ENV[@]}" \
+    DIAR_WAV="$WAV" \
+    DIAR_OUT="$OUT" \
+    DIAR_URI="$(basename "$STEM")" \
+    DIAR_MIN_SPK="$MIN_SPEAKERS" \
+    DIAR_MAX_SPK="$MAX_SPEAKERS" \
+    DIAR_DEVICE="$DEVICE" \
+    DIAR_MODEL="$DIARIZEN_MODEL" \
+    DIAR_BATCH="$BATCH_SIZE" \
+    "$DIARIZEN_PY" - <<'PY'
+import os
+import sys
+
+import torch
+from diarizen.pipelines.inference import DiariZenPipeline
+
+wav_path = os.environ["DIAR_WAV"]
+out_path = os.environ["DIAR_OUT"]
+uri = "_".join(os.environ.get("DIAR_URI", "audio").split()) or "audio"
+min_spk = os.environ.get("DIAR_MIN_SPK", "").strip()
+max_spk = os.environ.get("DIAR_MAX_SPK", "").strip()
+device_pref = os.environ.get("DIAR_DEVICE", "auto").strip().lower()
+batch = max(1, int(os.environ.get("DIAR_BATCH", "8")))
+
+has_cuda = torch.cuda.is_available()
+if device_pref == "cuda" and not has_cuda:
+    raise SystemExit("diarize_rttm.sh: --device cuda requested, but CUDA is not available")
+if has_cuda:
+    print(f"==> DiariZen device: cuda ({torch.cuda.get_device_name(0)})", flush=True)
+else:
+    print("==> DiariZen device: cpu", flush=True)
+
+# Public repos: no Hugging Face token or gated-model approval is needed.
+pipeline = DiariZenPipeline.from_pretrained(os.environ["DIAR_MODEL"])
+if min_spk:
+    pipeline.min_speakers = int(min_spk)
+if max_spk:
+    pipeline.max_speakers = int(max_spk)
+
+
+def run(bs):
+    pipeline.segmentation_batch_size = bs
+    pipeline.embedding_batch_size = bs
+    return pipeline(wav_path, sess_name=uri)
+
+
+# Small batches keep peak VRAM well under 4 GiB (WavLM-Large pruned to 63M parameters).
+# On a CUDA out-of-memory error, halve the batch, then fall back to the CPU.
+result = None
+while result is None:
+    try:
+        result = run(batch)
+    except torch.cuda.OutOfMemoryError:
+        torch.cuda.empty_cache()
+        if batch > 1:
+            batch //= 2
+            print(f"==> CUDA out of memory; retrying with batch size {batch}", flush=True)
+        else:
+            print("==> CUDA out of memory at batch size 1; retrying on CPU", flush=True)
+            pipeline.to(torch.device("cpu"))
+            has_cuda = False
+            batch = 8
+
+if has_cuda:
+    peak = torch.cuda.max_memory_allocated() / 2**20
+    print(f"==> DiariZen peak VRAM: {peak:.0f} MiB (batch size {batch})", flush=True)
+
+result.uri = uri
+with open(out_path, "w", encoding="utf-8") as f:
+    result.write_rttm(f)
+speakers = len(result.labels())
+print(f"==> DiariZen found {speakers} speaker(s)", flush=True)
+sys.exit(0)
+PY
+    ;;
+
   pyannote)
     if ! command -v python3 >/dev/null 2>&1; then
       echo "diarize_rttm.sh: python3 not found" >&2
@@ -321,21 +465,11 @@ case "$BACKEND" in
     fi
     if [[ -z "${HF_TOKEN:-}" ]]; then
       echo "diarize_rttm.sh: HF_TOKEN must be set for pyannote/speaker-diarization-3.1" >&2
+      echo "  (the default diarizen backend needs no token: ./scripts/setup_diarize.sh)" >&2
       exit 1
     fi
     if [[ "${DEVICE,,}" != "cpu" ]]; then
-      GPU_LOCK="${SUBS_RS_GPU_LOCK:-${HOME:-/tmp}/.cache/subs-rs/gpu-vram.lock}"
-      mkdir -p "$(dirname "$GPU_LOCK")" 2>/dev/null || true
-      if command -v flock >/dev/null 2>&1; then
-        exec 9>"$GPU_LOCK"
-        if ! flock -n 9; then
-          echo "==> Waiting for another GPU job to release $GPU_LOCK ..."
-          flock 9
-        fi
-      fi
-      if (( ! NO_UNLOAD_LLM )); then
-        unload_local_llama_swap "$LLM_URL_OPT"
-      fi
+      acquire_gpu
     fi
     echo "==> Running pyannote.audio diarization -> $OUT ..."
     DIAR_WAV="$WAV" \
@@ -432,36 +566,105 @@ PY
     ;;
 
   sherpa-onnx)
-    if ! command -v sherpa-onnx-offline-speaker-diarization >/dev/null 2>&1; then
-      echo "diarize_rttm.sh: sherpa-onnx-offline-speaker-diarization not found in PATH" >&2
+    SHERPA_PY="${SHERPA_PYTHON:-}"
+    if [[ -z "$SHERPA_PY" ]]; then
+      for cand in "${DIARIZEN_VENV:-$HOME/.venvs/diarizen}/bin/python" python3; do
+        if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sherpa_onnx' 2>/dev/null; then
+          SHERPA_PY="$cand"
+          break
+        fi
+      done
+    fi
+    if [[ -z "$SHERPA_PY" ]]; then
+      echo "diarize_rttm.sh: Python package sherpa-onnx not found (pip install sherpa-onnx)" >&2
       exit 1
     fi
     if [[ -z "$MODEL_DIR" ]]; then
-      echo "diarize_rttm.sh: --model-dir <DIR> is required for --backend sherpa-onnx" >&2
-      exit 1
+      MODEL_DIR="${HOME:-/tmp}/.cache/subs-rs/sherpa-onnx"
     fi
-    # PLACEHOLDER FLAGS: sherpa-onnx is not installed in this environment.
-    # Verify exact flag names and filenames for your installed sherpa-onnx version with:
-    #   sherpa-onnx-offline-speaker-diarization --help
-    SEG_MODEL="${MODEL_DIR}/model.onnx"          # placeholder: pyannote-segmentation-3-0 ONNX
-    EMB_MODEL="${MODEL_DIR}/speaker_embed.onnx"  # placeholder: 3D-Speaker / TitaNet ONNX
-    echo "==> Running sherpa-onnx diarization (verify placeholder flags if needed) -> $OUT ..."
-    SHERPA_ARGS=(
-      "--segmentation-model=${SEG_MODEL}"   # placeholder flag
-      "--embedding-model=${EMB_MODEL}"      # placeholder flag
-      "--output-rttm=${OUT}"                # placeholder flag (some builds print to stdout)
-    )
-    if [[ -n "$MAX_SPEAKERS" ]]; then
-      SHERPA_ARGS+=("--num-clusters=${MAX_SPEAKERS}")  # placeholder flag
-    else
-      SHERPA_ARGS+=("--cluster-threshold=0.5")         # placeholder flag
+    # Token-free models published on the sherpa-onnx GitHub releases page.
+    SEG_MODEL="${MODEL_DIR}/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
+    EMB_MODEL="${MODEL_DIR}/wespeaker_en_voxceleb_resnet34_LM.onnx"
+    SHERPA_REL="https://github.com/k2-fsa/sherpa-onnx/releases/download"
+    mkdir -p "$MODEL_DIR"
+    if [[ ! -f "$SEG_MODEL" ]]; then
+      echo "==> Downloading sherpa-onnx segmentation model into $MODEL_DIR ..."
+      curl -fsSL "$SHERPA_REL/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2" \
+        | tar -xj -C "$MODEL_DIR"
     fi
-    SHERPA_ARGS+=("$WAV")
-    sherpa-onnx-offline-speaker-diarization "${SHERPA_ARGS[@]}"
+    if [[ ! -f "$EMB_MODEL" ]]; then
+      echo "==> Downloading sherpa-onnx speaker-embedding model into $MODEL_DIR ..."
+      curl -fsSL -o "${EMB_MODEL}.part" \
+        "$SHERPA_REL/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx"
+      mv "${EMB_MODEL}.part" "$EMB_MODEL"
+    fi
+    echo "==> Running sherpa-onnx diarization (CPU) -> $OUT ..."
+    DIAR_WAV="$WAV" \
+    DIAR_OUT="$OUT" \
+    DIAR_URI="$(basename "$STEM")" \
+    DIAR_MIN_SPK="$MIN_SPEAKERS" \
+    DIAR_MAX_SPK="$MAX_SPEAKERS" \
+    DIAR_SEG="$SEG_MODEL" \
+    DIAR_EMB="$EMB_MODEL" \
+    DIAR_THRESHOLD="$CLUSTER_THRESHOLD" \
+    DIAR_THREADS="${SHERPA_THREADS:-$(nproc 2>/dev/null || echo 4)}" \
+    "$SHERPA_PY" - <<'PY'
+import os
+import wave
+
+import numpy as np
+import sherpa_onnx
+
+uri = "_".join(os.environ.get("DIAR_URI", "audio").split()) or "audio"
+min_spk = os.environ.get("DIAR_MIN_SPK", "").strip()
+max_spk = os.environ.get("DIAR_MAX_SPK", "").strip()
+# Fast clustering takes either an exact speaker count or a distance threshold.
+num_clusters = int(max_spk) if max_spk and min_spk == max_spk else -1
+threads = max(1, int(os.environ.get("DIAR_THREADS", "4")))
+
+config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
+    segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
+        pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(
+            model=os.environ["DIAR_SEG"]
+        ),
+        num_threads=threads,
+    ),
+    embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+        model=os.environ["DIAR_EMB"], num_threads=threads
+    ),
+    clustering=sherpa_onnx.FastClusteringConfig(
+        num_clusters=num_clusters, threshold=float(os.environ.get("DIAR_THRESHOLD", "0.5"))
+    ),
+    min_duration_on=0.3,
+    min_duration_off=0.5,
+)
+if not config.validate():
+    raise SystemExit("diarize_rttm.sh: invalid sherpa-onnx config (check the model files)")
+sd = sherpa_onnx.OfflineSpeakerDiarization(config)
+
+with wave.open(os.environ["DIAR_WAV"], "rb") as wf:
+    if wf.getframerate() != sd.sample_rate:
+        raise SystemExit(f"diarize_rttm.sh: expected {sd.sample_rate} Hz audio")
+    raw = wf.readframes(wf.getnframes())
+samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+
+result = sd.process(samples).sort_by_start_time()
+speakers = set()
+with open(os.environ["DIAR_OUT"], "w", encoding="utf-8") as f:
+    for r in result:
+        dur = r.end - r.start
+        if dur <= 0:
+            continue
+        speakers.add(r.speaker)
+        f.write(
+            f"SPEAKER {uri} 1 {r.start:.3f} {dur:.3f} <NA> <NA> speaker_{r.speaker:02d} <NA> <NA>\n"
+        )
+print(f"==> sherpa-onnx found {len(speakers)} speaker(s)", flush=True)
+PY
     ;;
 
   *)
-    echo "diarize_rttm.sh: unsupported backend '$BACKEND' (expected: pyannote or sherpa-onnx)" >&2
+    echo "diarize_rttm.sh: unsupported backend '$BACKEND' (expected: diarizen, pyannote, or sherpa-onnx)" >&2
     exit 1
     ;;
 esac

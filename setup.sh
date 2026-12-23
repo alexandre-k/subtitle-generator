@@ -10,6 +10,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 MODEL_DIR="$HOME/.cache/whisper-cpp"
 MODEL="ggml-large-v3-turbo-q5_0.bin"     # ~550 MB, fits the 4 GB GPU with room to spare
 MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$MODEL"
+VAD_MODEL="ggml-silero-v6.2.0.bin"        # ~0.9 MB Silero VAD, drops words invented over music/silence
+VAD_URL="https://huggingface.co/ggml-org/whisper-vad/resolve/main/$VAD_MODEL"
 TAGS=(13.0.2-devel-ubuntu24.04 13.0.1-devel-ubuntu24.04 13.0.0-devel-ubuntu24.04 12.9.1-devel-ubuntu24.04 12.8.1-devel-ubuntu24.04)
 export PATH="$HOME/.local/bin:$PATH"
 
@@ -95,6 +97,17 @@ if [[ ! -s "$MODEL_DIR/$MODEL" ]]; then
   curl -fL --retry 3 -C - --progress-bar -o "$MODEL_DIR/$MODEL.part" "$MODEL_URL"
   mv "$MODEL_DIR/$MODEL.part" "$MODEL_DIR/$MODEL"
   rec_time "Whisper model download" $(( SECONDS - t0 ))
+fi
+
+if [[ ! -s "$MODEL_DIR/$VAD_MODEL" ]]; then
+  say "Downloading the Silero VAD model ($VAD_MODEL, ~1 MB)"
+  mkdir -p "$MODEL_DIR"
+  if curl -fL --retry 3 --progress-bar -o "$MODEL_DIR/$VAD_MODEL.part" "$VAD_URL"; then
+    mv "$MODEL_DIR/$VAD_MODEL.part" "$MODEL_DIR/$VAD_MODEL"
+  else
+    rm -f "$MODEL_DIR/$VAD_MODEL.part"
+    warn "Could not download $VAD_MODEL; subs-rs will run without VAD speech gating."
+  fi
 fi
 
 mkdir -p "$HOME/.local/bin"

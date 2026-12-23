@@ -1,11 +1,11 @@
 # GPU VRAM Coordination (`subs-rs`, `diarize_rttm.sh`, `llama-swap`, and `llm tui`)
 
-On laptops and workstations with a single 4 GB–8 GB GPU (such as an RTX 3050 Ti 4 GB), running `whisper.cpp` (CUDA), `pyannote.audio` (PyTorch CUDA), and local LLMs via `llama-swap` (`llama-server`) concurrently causes immediate out-of-memory failures (`cudaMalloc failed: out of memory`).
+On laptops and workstations with a single 4 GB–8 GB GPU (such as an RTX 3050 Ti 4 GB), running `whisper.cpp` (CUDA), the diarizer (DiariZen or `pyannote.audio`, PyTorch CUDA), and local LLMs via `llama-swap` (`llama-server`) concurrently causes immediate out-of-memory failures (`cudaMalloc failed: out of memory`).
 
 `subs-rs` and `scripts/diarize_rttm.sh` automate GPU VRAM handoff using two lightweight, zero-daemon primitives:
 
 1. **Cross-process advisory lock (`flock`)** on a shared lock file (`$HOME/.cache/subs-rs/gpu-vram.lock`, overridable via `SUBS_RS_GPU_LOCK`).
-2. **Synchronous `llama-swap` HTTP unload** (`POST /api/models/unload`, fallback `GET /unload`, polling `GET /running` until empty) before Whisper or `pyannote.audio` allocates GPU memory.
+2. **Synchronous `llama-swap` HTTP unload** (`POST /api/models/unload`, fallback `GET /unload`, polling `GET /running` until empty) before Whisper or the diarizer allocates GPU memory.
 
 ---
 
@@ -23,7 +23,7 @@ On laptops and workstations with a single 4 GB–8 GB GPU (such as an RTX 3050 T
 [1] diarize_rttm.sh (host, PyTorch CUDA)
       ├─ Acquire flock($HOME/.cache/subs-rs/gpu-vram.lock)
       ├─ If local llama-swap has running models: POST /api/models/unload -> poll GET /running until []
-      ├─ Run pyannote.audio on CUDA -> write movie.rttm
+      ├─ Run DiariZen (or pyannote.audio) on CUDA -> write movie.rttm
       └─ Exit -> PyTorch frees VRAM, kernel releases flock
 
 [2] subs-rs (cuda-dev container, Whisper CUDA)

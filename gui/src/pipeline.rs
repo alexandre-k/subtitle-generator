@@ -138,7 +138,7 @@ fn default_turn_gap() -> f64 {
     0.25
 }
 fn default_diarize_backend() -> String {
-    "pyannote".into()
+    "diarizen".into()
 }
 fn default_diarize_device() -> String {
     "auto".into()
@@ -627,6 +627,7 @@ pub fn parse_cli_line(state: &mut PipelineState, line: &str) {
         state.progress_pct = state.progress_pct.max(3.0);
     } else if trimmed.starts_with("==> Running pyannote.audio")
         || trimmed.starts_with("==> Running sherpa-onnx")
+        || trimmed.starts_with("==> Running DiariZen")
     {
         set_step(state, "diarize", StepStatus::Active, "running");
         state.vram_handoff = "Diarizer active on GPU".into();
@@ -1216,6 +1217,23 @@ mod tests {
         let (src, out) = expected_output_paths(&req);
         assert_eq!(src.unwrap(), PathBuf::from("/movies/film.fr.srt"));
         assert_eq!(out, PathBuf::from("/movies/film.ja.srt"));
+    }
+
+    #[test]
+    fn diarize_defaults_to_token_free_diarizen_backend() {
+        let req: PipelineRequest = serde_json::from_str(r#"{"media_path":"/m/film.mp4"}"#).unwrap();
+        assert_eq!(req.diarize_backend, "diarizen");
+        let args = build_diarize_args(&req, Path::new("/m/film.rttm"));
+        let pos = args.iter().position(|a| a == "--backend").unwrap();
+        assert_eq!(args[pos + 1], "diarizen");
+
+        let mut st = PipelineState::default();
+        parse_cli_line(
+            &mut st,
+            "==> Running DiariZen diarization (BUT-FIT/diarizen-wavlm-large-s80-md-v2) -> /m/film.rttm ...",
+        );
+        let step = st.steps.iter().find(|s| s.id == "diarize").unwrap();
+        assert_eq!(step.status, StepStatus::Active);
     }
 
     #[test]

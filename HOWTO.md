@@ -11,34 +11,27 @@ And on the receiver-side we open VLC and connect through `http` with: `http://19
 
 `subs-rs` keeps Whisper and LLM translation fast on 4 GB VRAM GPUs by decoupling acoustic speaker diarization through a standard RTTM file. It works across English, French, Japanese, Hindi, Spanish, and Chinese without relying on English-only `tdrz`.
 
-## Python Venv Setup (`pyannote.audio`)
+## Token-free Setup (DiariZen, default)
 
-Create an isolated venv and install `pyannote.audio` (`4.x` supports Python 3.14 and `torch` / `torchaudio >= 2.9` natively, including PyTorch 2.6+ `weights_only` checkpoint loading; `scripts/diarize_rttm.sh` also shims `torchaudio` and loads WAV via stdlib `wave` so both 3.x and 4.x work):
+`scripts/diarize_rttm.sh` uses [DiariZen](https://github.com/BUTSpeechFIT/DiariZen) (`BUT-FIT/diarizen-wavlm-large-s80-md-v2`) by default. Its weights and its speaker-embedding model (`pyannote/wespeaker-voxceleb-resnet34-LM`) are public, so **no Hugging Face account, token, or gated-model approval is needed**. On published benchmarks it beats `pyannote/speaker-diarization-3.1` everywhere (DER, no collar: VoxConverse 9.1 vs 11.3, MSDWild 15.8 vs 25.3, DIHARD3 14.5 vs 21.7, AMI 13.9 vs 22.4), it has no fixed speaker limit (speakers are found by clustering), and it handles up to 4 overlapping speakers. The weights are licensed CC BY-NC 4.0 (non-commercial use).
+
+Install it once into its own venv (`~/.venvs/diarizen`, Python 3.10 + PyTorch 2.1.1 CUDA 12.1, as DiariZen pins):
 
 ```sh
-python3 -m venv ~/.venvs/diarize
-source ~/.venvs/diarize/bin/activate
-pip install -U pyannote.audio
+./scripts/setup_diarize.sh           # GPU (CUDA 12.1 wheels)
+./scripts/setup_diarize.sh --cpu     # CPU-only wheels
+./scripts/setup_diarize.sh --sherpa  # also add the light sherpa-onnx CPU backend
 ```
 
-*(For CPU-only wheels to save disk space, install CPU PyTorch first: `pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu && pip install -U pyannote.audio`.)*
+The script uses [`uv`](https://github.com/astral-sh/uv) to fetch a private Python 3.10 if available (otherwise it needs `python3.10` on `PATH`), clones DiariZen at a pinned commit into `~/.local/share/subs-rs/DiariZen`, and pre-downloads the model weights.
 
-## Hugging Face Gated Access & Fixing `403 Forbidden`
+**4 GB VRAM:** DiariZen's WavLM-Large is pruned to 63M parameters, and the script runs it with `--batch-size 8`, which keeps it well under 4 GB; it prints `DiariZen peak VRAM: ... MiB` at the end. If CUDA still runs out of memory, it halves the batch size automatically and finally falls back to the CPU. Whisper and the diarizer never share the GPU: both take the same GPU lock and run one after the other, and local `llama-swap` models are unloaded first.
 
-`pyannote/speaker-diarization-3.1` is gated. Using the Hugging Face account that owns your `HF_TOKEN`:
+**Lighter CPU option:** `--backend sherpa-onnx` (`pip install sherpa-onnx`) runs the ONNX export of pyannote segmentation-3.0 with WeSpeaker ResNet34 embeddings, downloaded automatically from the sherpa-onnx GitHub releases into `~/.cache/subs-rs/sherpa-onnx`. It is fast but less accurate than DiariZen; pass equal `--min-speakers`/`--max-speakers` to fix the speaker count, or tune `--cluster-threshold` (lower = more speakers).
 
-1. **Accept the model terms** (click **Agree and access repository** on both — approval is instant):
-   - https://huggingface.co/pyannote/speaker-diarization-3.1
-   - https://huggingface.co/pyannote/segmentation-3.0
-2. **Check token permissions** at https://huggingface.co/settings/tokens:
-   - If using a **Fine-grained** token (the default), enable **"Read access to contents of all public gated repos you can access"** under *Repositories* — otherwise Hugging Face returns `403 Forbidden` even after accepting the terms.
-   - Or use a classic **Read** token.
-3. **Export the token and test access** before diarizing a full movie:
-   ```sh
-   export HF_TOKEN=hf_xxx
-   python3 -c 'import os; from huggingface_hub import hf_hub_download; print(hf_hub_download("pyannote/speaker-diarization-3.1", "config.yaml", token=os.environ["HF_TOKEN"]))'
-   ```
-   A successful check prints a local cached path to `config.yaml`.
+### Legacy: `pyannote.audio` 3.1 (needs `HF_TOKEN`)
+
+`--backend pyannote` still works with `pip install -U pyannote.audio` in `~/.venvs/diarize`, but `pyannote/speaker-diarization-3.1` is gated: accept the terms of https://huggingface.co/pyannote/speaker-diarization-3.1 and https://huggingface.co/pyannote/segmentation-3.0, then `export HF_TOKEN=hf_xxx` (a fine-grained token needs "Read access to contents of all public gated repos you can access").
 
 ## Checking CUDA / GPU Usage
 
@@ -71,19 +64,17 @@ ffmpeg -nostdin -loglevel error -y -i "movie.mkv" -map 0:a:0 -vn -ac 1 -ar 16000
 
 ## 2. Generate `movie.rttm`
 
-Use `scripts/diarize_rttm.sh` with either backend:
+```sh
+# DiariZen (default backend, GPU or CPU, no token)
+./scripts/diarize_rttm.sh "movie.mp4" --audio-stream 0 --duration 10m -o movie_10m.rttm
+./scripts/diarize_rttm.sh "movie.mp4" --audio-stream 0 --min-speakers 2 --max-speakers 10
 
-- **`pyannote.audio` (GPU/CPU, requires `HF_TOKEN` for `pyannote/speaker-diarization-3.1`):**
-  ```sh
-  HF_TOKEN=hf_xxx ./scripts/diarize_rttm.sh "movie.mp4" --audio-stream 0 --duration 10m --min-speakers 2 --max-speakers 10 -o movie_10m.rttm
-  HF_TOKEN=hf_xxx ./scripts/diarize_rttm.sh "movie.mp4" --audio-stream 0 --min-speakers 2 --max-speakers 10
-  ```
-- **`sherpa-onnx` (CPU-only, lightweight, zero Python):**
-  ```sh
-  # Note: sherpa-onnx CLI flags vary by release; verify placeholder flags with:
-  #   sherpa-onnx-offline-speaker-diarization --help
-  ./scripts/diarize_rttm.sh "movie.mp4" --backend sherpa-onnx --model-dir /path/to/sherpa-diar-models --max-speakers 10
-  ```
+# sherpa-onnx (CPU only, lightweight)
+./scripts/diarize_rttm.sh "movie.mp4" --backend sherpa-onnx
+
+# Legacy pyannote 3.1
+HF_TOKEN=hf_xxx ./scripts/diarize_rttm.sh "movie.mp4" --backend pyannote
+```
 
 Optional `--min-speakers` / `--max-speakers` hints reduce cluster fragmentation caused by singing, music, or background noise in films.
 
@@ -106,4 +97,15 @@ subs-rs "test/The Miser (1980) [1080p] [BluRay] [YTS.MX]/The.Miser.1980.1080p.Bl
   --max-chars 18 --cps 6.0
 ```
 
-Use `--speaker-labels` (`[S1] `, `[S2] `, ...) for interviews or debugging. For feature films, default `- ` dashes + separate cues are recommended because voice clusters can drift during whispering, shouting, or phone calls. Add `--max-lines 1` for strict single-line subtitles (which also flushes every speaker turn to its own cue).
+With an RTTM file, a quick exchange between two speakers is shown as one dialogue cue, one speaker per line:
+
+```text
+- Where are you going?
+- Home.
+```
+
+`subs-rs` does this when both lines are complete utterances (ending in `.`, `?`, `!`, `…`, `。`, ...), each fits on one line (`--source-max-chars`), they are at most 1.2 s apart, and the combined cue stays short enough to read. Translation (`--to`) keeps the two lines separate. Pass `--no-speaker-dashes` to keep every speaker in their own cue, or use `--speaker-labels` (`[S1] `, `[S2] `, ...) for interviews or debugging.
+
+## Fewer Invented Words (Silero VAD)
+
+Whisper sometimes writes words nobody said over music, room tone, or silence. `subs-rs` runs Silero VAD on the CPU before Whisper (`~/.cache/whisper-cpp/ggml-silero-v6.2.0.bin`, downloaded by `./setup.sh`; `--vad-model` to point elsewhere) and drops words that fall outside both the VAD speech and the RTTM speech (with 0.3 s of slack for Whisper's timestamp drift). The run log reports `Dropped N word(s) Whisper placed outside detected speech`. Lower `--vad-threshold` (default `0.35`) if quiet lines go missing, or pass `--no-vad` to turn the filter off. Add `--max-lines 1` for strict single-line subtitles (which also flushes every speaker turn to its own cue).

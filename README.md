@@ -33,10 +33,11 @@ Turn any video, audio file, or existing `.srt` into properly timed, readable sub
 ## Why subs-rs?
 
 - **100% Local & Private:** Your movies, audio tracks, and transcripts never leave your machine.
-- **Built for 4 GB+ GPUs:** Automatic cross-process GPU locking (`flock`) and synchronous `llama-swap` unload/handoff keep Whisper CUDA, `pyannote.audio`, and local LLMs from colliding with OOM errors.
+- **Built for 4 GB+ GPUs:** Automatic cross-process GPU locking (`flock`) and synchronous `llama-swap` unload/handoff keep Whisper CUDA, the diarizer, and local LLMs from colliding with OOM errors.
+- **Fewer invented words:** Silero VAD + diarization speech regions drop words Whisper writes over music or silence.
 - **Two-Pass Speech Recall:** Greedy Pass 1 transcription followed by a recall-biased Pass 2 gap rescue recovers quiet or music-backed dialogue.
 - **Universal Multi-Language Support:** Script-aware cue building, number preservation (`1 000`, `1,000`), punctuation/combining-mark line breaks, and Japanese kinsoku rules work across Latin, CJK, Arabic, Thai, Indic, and more.
-- **Multilingual Speaker Diarization:** Decoupled RTTM diarization (`pyannote.audio` or `sherpa-onnx`) keeps speaker turns crisp with `- ` dialogue dashes (or `[S1]` tags for interviews).
+- **Token-free Speaker Diarization & Dialogue Cues:** Decoupled RTTM diarization with [DiariZen](https://github.com/BUTSpeechFIT/DiariZen) (default, no Hugging Face token, fits 4 GB VRAM) or `sherpa-onnx` (CPU). Quick two-speaker exchanges become `- line one` / `- line two` dialogue cues (or `[S1]` tags for interviews).
 - **Movie-Ready LLM Translation:** Groups split sentences before translation so mid-sentence cuts aren't mistranslated, re-splits onto original timestamps, and condenses over-budget lines to target reading speed (`cps`).
 - **Optional Zero-Bloat Studio GUI:** A standalone Rust web studio (`gui/`) with live telemetry, inline cue editing, and multi-format export (`.srt`, `.ass`, `.vtt`, `.txt`).
 
@@ -130,7 +131,7 @@ curl -fL --retry 3 -C - --progress-bar \
 ```
 
 - **Translation (`--to`):** Run `llama-server` / `llama-swap` natively with Metal (unified memory lets larger models like `plamo3-8b` or `hy-mt2-7b` stay on GPU).
-- **Diarization:** `scripts/diarize_rttm.sh` automatically selects Apple Silicon MPS (`auto` or `--device mps`) when available.
+- **Diarization:** DiariZen runs on CPU on macOS (no MPS support); `--backend sherpa-onnx` is a lighter CPU alternative.
 
 ---
 
@@ -199,8 +200,11 @@ subs-rs movie.srt --start 25:00 --duration 10m --to ja
 | `--cps <RATE>` | `6.0` CJK / `15.0` other | Override target translation reading speed in characters per second |
 | `--cue-gap <SECS>` | `0.45` | Pause threshold to start a new subtitle cue |
 | `--turn-gap <SECS>` | `0.25` | Pause threshold to flush on a sentence end or speaker change |
-| `--no-speaker-dashes` | `false` | Flush rapid speaker turns into separate cues instead of `- ` two-speaker cues |
+| `--no-speaker-dashes` | `false` | Keep each speaker in their own cue instead of `- ` two-speaker dialogue cues (merged when both lines are complete, fit one line each, and are `<= 1.2s` apart) |
 | `--diarize-rttm <PATH>` | *(none)* | External RTTM speaker diarization file (multilingual: en, fr, ja, hi, es, zh, ...) |
+| `--vad-model <PATH>` | `~/.cache/whisper-cpp/ggml-silero-v6.2.0.bin` | Silero VAD model used to drop words Whisper invents outside speech (skipped with a note if the default file is missing) |
+| `--vad-threshold <F>` | `0.35` | Silero VAD speech probability threshold (lower keeps quieter speech) |
+| `--no-vad` | `false` | Keep every Whisper word, even outside detected speech (disables VAD and RTTM speech gating) |
 | `--speaker-labels` | `false` | Prefix RTTM turns with `[S1] `, `[S2] `, ... instead of `- ` dashes (best for interviews/debugging; default `- ` dashes + separate cues recommended for movies) |
 | `--audio-stream <IDX>` | ffmpeg default | Audio track index in multi-track containers (`ffmpeg -map 0:a:<idx>`) |
 | `--start, --from <TIME>` | `0` | Start timestamp in media or `.srt` (`10:00`, `01:15:30`, `10m`, `600`, `1h30m`) |
@@ -313,9 +317,10 @@ All 100 language codes supported by `whisper.cpp` (`g_lang`, IDs `0`–`99`):
 
 ```text
 Video/Audio ─▶ ffmpeg stdout pipe (16 kHz mono f32le, optional dynaudnorm)
+            ─▶ Silero VAD speech regions (CPU) ∪ RTTM speech
             ─▶ Whisper Pass 1 + Pass 2 gap rescue [dropped here to free VRAM]
-            ─▶ tokens_to_words() ─▶ merge_split_numbers() ─▶ [assign_speakers(RTTM)]
-            ─▶ build_cues_with_turns() ─▶ save <stem>.srt
+            ─▶ tokens_to_words() ─▶ merge_split_numbers() ─▶ drop words outside speech
+            ─▶ [assign_speakers(RTTM)] ─▶ build_cues_with_turns() + dialogue merge ─▶ save <stem>.srt
       OR .srt ─▶ translate::parse_srt()
     [if --to] ─▶ group_into_sentences() ─▶ llama-swap /v1 ─▶ split_translated_group()
               ─▶ movie-speed shortening ─▶ script-aware wrap ─▶ <stem>.<lang>.srt
@@ -324,6 +329,7 @@ Video/Audio ─▶ ffmpeg stdout pipe (16 kHz mono f32le, optional dynaudnorm)
 - **Zero-temp-file audio decoding:** `ffmpeg` streams raw 16 kHz mono `f32le` PCM straight into memory.
 - **Loop-free long-form inference:** Uses `set_no_context(true)` to eliminate repetitive hallucination loops over music/silence, and caps GPU runs to **4 CPU threads** by default to keep laptop thermals down.
 - **Adaptive LLM translation:** Chat models (`qwen3.5-*`, `gemma-4-*`) translate and condense in contextual batches (with `:fast` thinking suppression on Qwen). Dedicated MT models (`hy-mt2-*`, `plamo3-*`) translate natively in Stage 1 and swap at most once to a chat model in Stage 2 to shorten only over-budget cues.
+- **Fewer invented words:** Silero VAD (`ggml-silero-v6.2.0.bin`, CPU) and the RTTM speech regions mark where people actually talk; Whisper words that fall outside both (music, room tone, end credits) are dropped, Pass 2 only re-listens inside speech, and Pass 2 no longer uses sampled temperature retries.
 - **Automatic GPU VRAM coordination:** Uses a shared OS lock (`$HOME/.cache/subs-rs/gpu-vram.lock`) and synchronous local `llama-swap` unloading across `subs-rs`, `scripts/diarize_rttm.sh`, and `llm tui`. See [docs/gpu_vram_coordination.md](./docs/gpu_vram_coordination.md).
 - **Per-step timing:** Every run prints a structured `Timing:` breakdown covering container launch, audio decode, Whisper load, transcription speed (`x` real time), gap rescue, cue building, translation, shortening, and total wall-clock time.
 
@@ -364,6 +370,6 @@ Fedora's default `ffmpeg-free` omits the Dolby Digital Plus (`eac3`) decoder use
 
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — Compact technical spec of the pipeline, modules, constants, and container boundary.
 - [STATUS.md](./STATUS.md) — Current state, known limitations, verification commands, and next steps.
-- [HOWTO.md](./HOWTO.md) — Streaming, RTTM speaker diarization (`pyannote.audio` / `sherpa-onnx`), and 1-pass / 2-pass command recipes.
+- [HOWTO.md](./HOWTO.md) — Streaming, token-free RTTM speaker diarization (DiariZen / `sherpa-onnx`, legacy `pyannote.audio`), and 1-pass / 2-pass command recipes.
 - [docs/gpu_vram_coordination.md](./docs/gpu_vram_coordination.md) — Automated GPU VRAM locking and `llama-swap` / `llm tui` coordination.
 - [design/subs_rs_design_system.md](./design/subs_rs_design_system.md) — Design system and tokens for `subs-rs Studio`.

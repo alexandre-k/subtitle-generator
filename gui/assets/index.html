@@ -340,8 +340,9 @@
               <div class="field">
                 <label for="diarize-backend" class="label">Backend</label>
                 <select id="diarize-backend" class="select mono">
-                  <option value="pyannote" selected>pyannote</option>
-                  <option value="sherpa-onnx">sherpa-onnx</option>
+                  <option value="diarizen" selected>diarizen (no token)</option>
+                  <option value="sherpa-onnx">sherpa-onnx (CPU, no token)</option>
+                  <option value="pyannote">pyannote (needs HF_TOKEN)</option>
                 </select>
               </div>
               <div class="field">
@@ -356,7 +357,7 @@
 
             <div class="field">
               <div class="field-row">
-                <label for="hf-token" class="label">HF_TOKEN (optional, for pyannote)</label>
+                <label for="hf-token" class="label">HF_TOKEN (only for the pyannote backend)</label>
                 <button id="btn-toggle-hf-token" type="button" class="btn-icon mono" style="width:auto; height:auto; font-size:11px; color:var(--color-cyan-accent); padding:0 2px;" aria-pressed="false">Show</button>
               </div>
               <input id="hf-token" type="password" class="input mono" placeholder="Uses env HF_TOKEN if blank" autocomplete="off">
