@@ -4061,6 +4061,13 @@ SPEAKER too short
         let cues_ja = build_cues_with_turns(&ja, ja_opts, &mut HashMap::new());
         assert_eq!(cues_ja.len(), 1);
         assert_eq!(cues_ja[0].2, "- どこへ行くの？\n- 家へ。");
+
+        // The written SRT puts each speaker on their own line.
+        let srt = format_srt(&cues);
+        assert!(
+            srt.contains("\n- Where are you going?\n- Home.\n\n"),
+            "dialogue must be two SRT lines: {srt:?}"
+        );
     }
 
     /// Runs Silero VAD on a real file when `SUBS_RS_TEST_VAD_MODEL` and `SUBS_RS_TEST_VAD_AUDIO`

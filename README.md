@@ -37,7 +37,7 @@ Turn any video, audio file, or existing `.srt` into properly timed, readable sub
 - **Fewer invented words:** Silero VAD + diarization speech regions drop words Whisper writes over music or silence.
 - **Two-Pass Speech Recall:** Greedy Pass 1 transcription followed by a recall-biased Pass 2 gap rescue recovers quiet or music-backed dialogue.
 - **Universal Multi-Language Support:** Script-aware cue building, number preservation (`1 000`, `1,000`), punctuation/combining-mark line breaks, and Japanese kinsoku rules work across Latin, CJK, Arabic, Thai, Indic, and more.
-- **Token-free Speaker Diarization & Dialogue Cues:** Decoupled RTTM diarization with [DiariZen](https://github.com/BUTSpeechFIT/DiariZen) (default, no Hugging Face token, fits 4 GB VRAM) or `sherpa-onnx` (CPU). Quick two-speaker exchanges become `- line one` / `- line two` dialogue cues (or `[S1]` tags for interviews).
+- **Token-free Speaker Diarization & Dialogue Cues:** Decoupled RTTM diarization with [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) on a current PyTorch (default, no Hugging Face token, small enough for 4 GB VRAM), [DiariZen](https://github.com/BUTSpeechFIT/DiariZen) for casts of more than 8 speakers, or `sherpa-onnx` (CPU). Quick two-speaker exchanges become `- line one` / `- line two` dialogue cues (or `[S1]` tags for interviews).
 - **Movie-Ready LLM Translation:** Groups split sentences before translation so mid-sentence cuts aren't mistranslated, re-splits onto original timestamps, and condenses over-budget lines to target reading speed (`cps`).
 - **Optional Zero-Bloat Studio GUI:** A standalone Rust web studio (`gui/`) with live telemetry, inline cue editing, and multi-format export (`.srt`, `.ass`, `.vtt`, `.txt`).
 
@@ -131,7 +131,7 @@ curl -fL --retry 3 -C - --progress-bar \
 ```
 
 - **Translation (`--to`):** Run `llama-server` / `llama-swap` natively with Metal (unified memory lets larger models like `plamo3-8b` or `hy-mt2-7b` stay on GPU).
-- **Diarization:** DiariZen runs on CPU on macOS (no MPS support); `--backend sherpa-onnx` is a lighter CPU alternative.
+- **Diarization:** the default Nemotron backend uses Apple Silicon MPS (`auto` or `--device mps`); `--backend sherpa-onnx` is a lighter CPU alternative.
 
 ---
 
@@ -370,6 +370,6 @@ Fedora's default `ffmpeg-free` omits the Dolby Digital Plus (`eac3`) decoder use
 
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — Compact technical spec of the pipeline, modules, constants, and container boundary.
 - [STATUS.md](./STATUS.md) — Current state, known limitations, verification commands, and next steps.
-- [HOWTO.md](./HOWTO.md) — Streaming, token-free RTTM speaker diarization (DiariZen / `sherpa-onnx`, legacy `pyannote.audio`), and 1-pass / 2-pass command recipes.
+- [HOWTO.md](./HOWTO.md) — Streaming, token-free RTTM speaker diarization (Nemotron / DiariZen / `sherpa-onnx`, legacy `pyannote.audio`), and 1-pass / 2-pass command recipes.
 - [docs/gpu_vram_coordination.md](./docs/gpu_vram_coordination.md) — Automated GPU VRAM locking and `llama-swap` / `llm tui` coordination.
 - [design/subs_rs_design_system.md](./design/subs_rs_design_system.md) — Design system and tokens for `subs-rs Studio`.

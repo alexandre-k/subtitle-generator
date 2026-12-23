@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # diarize_rttm.sh: Extract a 16 kHz mono WAV matching subs-rs --audio-stream and
-# generate a standard RTTM speaker diarization file using DiariZen (default, no Hugging Face token),
-# sherpa-onnx (CPU, no token), or pyannote.audio 3.1 (gated, needs HF_TOKEN).
+# generate a standard RTTM speaker diarization file using NVIDIA Nemotron 3 Diarization (default,
+# no Hugging Face token), DiariZen (no token), sherpa-onnx (CPU, no token), or pyannote.audio 3.1
+# (gated, needs HF_TOKEN).
 #
 # Usage:
-#   ./scripts/setup_diarize.sh            # one-time DiariZen install (no token)
+#   ./scripts/setup_diarize.sh            # one-time Nemotron install (no token)
 #   ./scripts/diarize_rttm.sh movie.mp4
 #   ./scripts/diarize_rttm.sh movie.mkv --audio-stream 1 --min-speakers 2 --max-speakers 8
 #   ./scripts/diarize_rttm.sh movie.mp4 --duration 10m
@@ -25,12 +26,14 @@ Options:
   --start, --from <TIME>    Start timestamp (e.g. 10:00, 01:15:30, 10m, 600); RTTM times stay media-synced
   --duration <TIME>         Duration to diarize from --start (e.g. 10m, 10:00, 600; conflicts with --end)
   --end <TIME>              End timestamp (e.g. 20:00, 01:25:30, 20m; conflicts with --duration)
-  --backend <NAME>          diarizen (default), sherpa-onnx, or pyannote
+  --backend <NAME>          nemotron (default), diarizen, sherpa-onnx, or pyannote
   --min-speakers <N>        Optional minimum speaker hint (reduces music/SFX drift)
   --max-speakers <N>        Optional maximum speaker hint (reduces fragmentation)
-                            (sherpa-onnx: equal min/max fixes the speaker count)
-  --device <MODE>           auto (default), cuda, mps, or cpu (diarizen/pyannote)
-  --model <REPO>            DiariZen model (default: BUT-FIT/diarizen-wavlm-large-s80-md-v2)
+                            (diarizen/pyannote; sherpa-onnx: equal min/max fixes the count;
+                            nemotron finds up to 8 speakers itself)
+  --device <MODE>           auto (default), cuda, mps, or cpu (nemotron/diarizen/pyannote)
+  --model <REPO|DIR>        Model for nemotron (default: nvidia/Nemotron-3-Diarization) or
+                            diarizen (default: BUT-FIT/diarizen-wavlm-large-s80-md-v2)
   --batch-size <N>          DiariZen batch size (default: 8; keeps peak VRAM low on 4 GB GPUs)
   --cluster-threshold <F>   sherpa-onnx clustering threshold (default: 0.5; lower = more speakers)
   --llm-url <URL>           Local llama-swap URL to unload before GPU diarization (default: $LLM_URL or http://127.0.0.1:${LLM_PORT:-9931})
@@ -41,9 +44,15 @@ Options:
   -h, --help                Show this help and exit
 
 Backends:
-  diarizen     DiariZen WavLM-Large-s80-v2 (BUT-FIT). Most accurate open model; public weights,
+  nemotron     NVIDIA Nemotron 3 Diarization (99M parameters, up to 8 speakers, overlap-aware) via
+               Hugging Face Transformers on a current PyTorch. Public weights (OpenMDW-1.1, commercial
+               use allowed), no Hugging Face token. GPU (bf16 on RTX 30xx and newer) or CPU; VRAM
+               stays flat however long the film. Install once with ./scripts/setup_diarize.sh
+               (venv: ~/.venvs/nemotron).
+  diarizen     DiariZen WavLM-Large-s80-v2 (BUT-FIT). No speaker limit (clustering); public weights,
                no Hugging Face token. GPU (well under 4 GB VRAM at batch 8; prints its peak) or CPU.
-               Install once with ./scripts/setup_diarize.sh (venv: ~/.venvs/diarizen).
+               Pins torch 2.1.1 (CUDA 12.1). Install with ./scripts/setup_diarize.sh --backend diarizen
+               (venv: ~/.venvs/diarizen).
                Model weights are CC BY-NC 4.0 (non-commercial use).
   sherpa-onnx  CPU-only and lightweight (pip install sherpa-onnx). Uses the ONNX export of
                pyannote segmentation-3.0 + WeSpeaker ResNet34 embeddings from GitHub, no token.
@@ -136,7 +145,7 @@ AUDIO_STREAM=""
 START_RAW=""
 DURATION_RAW=""
 END_RAW=""
-BACKEND="diarizen"
+BACKEND="nemotron"
 MIN_SPEAKERS=""
 MAX_SPEAKERS=""
 DEVICE="auto"
@@ -145,6 +154,8 @@ NO_UNLOAD_LLM=0
 MODEL_DIR=""
 KEEP_WAV=0
 DIARIZEN_MODEL="${DIARIZEN_MODEL:-BUT-FIT/diarizen-wavlm-large-s80-md-v2}"
+NEMOTRON_MODEL="${NEMOTRON_MODEL:-nvidia/Nemotron-3-Diarization}"
+MODEL_SET=""
 BATCH_SIZE=8
 CLUSTER_THRESHOLD="0.5"
 
@@ -255,7 +266,7 @@ while (( $# > 0 )); do
       shift 2
       ;;
     --model)
-      DIARIZEN_MODEL="${2:?missing value for $1}"
+      MODEL_SET="${2:?missing value for $1}"
       shift 2
       ;;
     --batch-size)
@@ -286,6 +297,14 @@ while (( $# > 0 )); do
       ;;
   esac
 done
+
+if [[ -n "$MODEL_SET" ]]; then
+  case "$BACKEND" in
+    nemotron) NEMOTRON_MODEL="$MODEL_SET" ;;
+    diarizen) DIARIZEN_MODEL="$MODEL_SET" ;;
+    *) echo "diarize_rttm.sh: --model applies to the nemotron and diarizen backends only" >&2; exit 1 ;;
+  esac
+fi
 
 if [[ -z "$MEDIA" ]]; then
   usage >&2
@@ -356,11 +375,155 @@ FFMPEG_ARGS+=(-vn -ac 1 -ar 16000 -c:a pcm_s16le "$WAV")
 ffmpeg "${FFMPEG_ARGS[@]}"
 
 case "$BACKEND" in
+  nemotron)
+    NEMOTRON_PY="${NEMOTRON_PYTHON:-${NEMOTRON_VENV:-$HOME/.venvs/nemotron}/bin/python}"
+    if [[ ! -x "$NEMOTRON_PY" ]]; then
+      echo "diarize_rttm.sh: Nemotron 3 Diarization is not installed ($NEMOTRON_PY not found)." >&2
+      echo "  Run once: ./scripts/setup_diarize.sh   (no Hugging Face token needed)" >&2
+      exit 1
+    fi
+    case "${DEVICE,,}" in
+      auto|cuda|mps|cpu) ;;
+      *)
+        echo "diarize_rttm.sh: unsupported --device '$DEVICE' (expected: auto, cuda, mps, or cpu)" >&2
+        exit 1
+        ;;
+    esac
+    if [[ "${DEVICE,,}" != "cpu" ]]; then
+      acquire_gpu
+    fi
+    echo "==> Running Nemotron 3 Diarization ($NEMOTRON_MODEL) -> $OUT ..."
+    DIAR_WAV="$WAV" \
+    DIAR_OUT="$OUT" \
+    DIAR_URI="$(basename "$STEM")" \
+    DIAR_MIN_SPK="$MIN_SPEAKERS" \
+    DIAR_MAX_SPK="$MAX_SPEAKERS" \
+    DIAR_DEVICE="$DEVICE" \
+    DIAR_MODEL="$NEMOTRON_MODEL" \
+    "$NEMOTRON_PY" - <<'PY'
+import os
+import wave
+
+import numpy as np
+import torch
+from transformers import AutoModelForAudioFrameClassification, AutoProcessor
+
+wav_path = os.environ["DIAR_WAV"]
+out_path = os.environ["DIAR_OUT"]
+uri = "_".join(os.environ.get("DIAR_URI", "audio").split()) or "audio"
+model_id = os.environ["DIAR_MODEL"]
+device_pref = os.environ.get("DIAR_DEVICE", "auto").strip().lower()
+if os.environ.get("DIAR_MIN_SPK", "").strip() or os.environ.get("DIAR_MAX_SPK", "").strip():
+    print("==> Note: Nemotron finds the speakers itself (up to 8); speaker-count hints are not used",
+          flush=True)
+
+has_cuda = torch.cuda.is_available()
+has_mps = hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+if device_pref == "cuda" and not has_cuda:
+    raise SystemExit("diarize_rttm.sh: --device cuda requested, but CUDA is not available")
+if device_pref == "mps" and not has_mps:
+    raise SystemExit("diarize_rttm.sh: --device mps requested, but MPS is not available")
+if device_pref in ("auto", "cuda") and has_cuda:
+    device = torch.device("cuda")
+    # bf16 on Ampere and newer (RTX 30xx+); fp32 on older GPUs, where the 99M-parameter model still fits.
+    dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float32
+    print(f"==> Nemotron device: cuda ({torch.cuda.get_device_name(0)}, {dtype})", flush=True)
+elif device_pref in ("auto", "mps") and has_mps:
+    device, dtype = torch.device("mps"), torch.float32
+    print("==> Nemotron device: mps (Apple Silicon Metal)", flush=True)
+else:
+    device, dtype = torch.device("cpu"), torch.float32
+    print("==> Nemotron device: cpu", flush=True)
+
+# Public, non-gated repository: no Hugging Face token is needed.
+processor = AutoProcessor.from_pretrained(model_id)
+model = AutoModelForAudioFrameClassification.from_pretrained(model_id, dtype=dtype)
+model.to(device).eval()
+
+with wave.open(wav_path, "rb") as wf:
+    sr = wf.getframerate()
+    raw = wf.readframes(wf.getnframes())
+audio = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+del raw
+
+
+def log_mel_features(samples, block=6000, margin=8):
+    """Log-mel features of the whole film, computed in 60 s blocks so RAM stays low. Blocks overlap
+    by `margin` frames and start on frame boundaries, which gives exactly the frames of one pass."""
+    fe = processor.feature_extractor
+    hop = fe.hop_length
+    total = 1 + len(samples) // hop
+    parts = []
+    for f0 in range(0, total, block):
+        f1 = min(f0 + block, total)
+        a0, a1 = max(0, f0 - margin), min(total, f1 + margin)
+        seg = samples[a0 * hop :] if a1 == total else samples[a0 * hop : (a1 - 1) * hop + 1]
+        out = fe(seg, sampling_rate=sr, return_tensors="pt")["input_features"][0]
+        parts.append(out[f0 - a0 : f0 - a0 + (f1 - f0)])
+    feats = torch.cat(parts).unsqueeze(0)
+    mask = torch.zeros(1, total, dtype=torch.long)
+    mask[:, : len(samples) // hop] = 1
+    return feats, mask
+
+
+features, attention_mask = log_mel_features(audio)
+del audio
+
+
+def run(dev, dt):
+    feats = features.to(dev, dtype=dt)
+    mask = attention_mask.to(dev)
+    with torch.inference_mode():
+        # Offline mode: the model walks the whole film in 3.4 s chunks with a bounded speaker cache,
+        # so speaker identities stay consistent and VRAM does not grow with the film's length.
+        return model(input_features=feats, attention_mask=mask).logits.float().cpu()
+
+
+try:
+    logits = run(device, dtype)
+except torch.cuda.OutOfMemoryError:
+    torch.cuda.empty_cache()
+    print("==> CUDA out of memory; retrying on CPU", flush=True)
+    model.to("cpu", dtype=torch.float32)
+    device = torch.device("cpu")
+    logits = run(device, torch.float32)
+
+if device.type == "cuda":
+    peak = torch.cuda.max_memory_allocated() / 2**20
+    print(f"==> Nemotron peak VRAM: {peak:.0f} MiB", flush=True)
+
+segments = processor.extract_speaker_dict(logits, attention_mask)[0]
+
+# Smooth 10 ms frame decisions: bridge pauses < 0.3 s within a speaker, drop blips < 0.15 s.
+by_speaker = {}
+for seg in segments:
+    by_speaker.setdefault(seg["Speaker"], []).append([seg["Start"], seg["End"]])
+rows = []
+for spk, segs in by_speaker.items():
+    segs.sort()
+    merged = []
+    for start, end in segs:
+        if merged and start - merged[-1][1] < 0.3:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    rows.extend((start, end, spk) for start, end in merged if end - start >= 0.15)
+rows.sort()
+
+with open(out_path, "w", encoding="utf-8") as f:
+    for start, end, spk in rows:
+        f.write(
+            f"SPEAKER {uri} 1 {start:.3f} {end - start:.3f} <NA> <NA> speaker_{spk:02d} <NA> <NA>\n"
+        )
+print(f"==> Nemotron found {len({r[2] for r in rows})} speaker(s)", flush=True)
+PY
+    ;;
+
   diarizen)
     DIARIZEN_PY="${DIARIZEN_PYTHON:-${DIARIZEN_VENV:-$HOME/.venvs/diarizen}/bin/python}"
     if [[ ! -x "$DIARIZEN_PY" ]]; then
       echo "diarize_rttm.sh: DiariZen is not installed ($DIARIZEN_PY not found)." >&2
-      echo "  Run once: ./scripts/setup_diarize.sh   (no Hugging Face token needed)" >&2
+      echo "  Run once: ./scripts/setup_diarize.sh --backend diarizen   (no Hugging Face token needed)" >&2
       exit 1
     fi
     case "${DEVICE,,}" in
@@ -465,7 +628,7 @@ PY
     fi
     if [[ -z "${HF_TOKEN:-}" ]]; then
       echo "diarize_rttm.sh: HF_TOKEN must be set for pyannote/speaker-diarization-3.1" >&2
-      echo "  (the default diarizen backend needs no token: ./scripts/setup_diarize.sh)" >&2
+      echo "  (the default nemotron backend needs no token: ./scripts/setup_diarize.sh)" >&2
       exit 1
     fi
     if [[ "${DEVICE,,}" != "cpu" ]]; then
@@ -664,7 +827,7 @@ PY
     ;;
 
   *)
-    echo "diarize_rttm.sh: unsupported backend '$BACKEND' (expected: diarizen, pyannote, or sherpa-onnx)" >&2
+    echo "diarize_rttm.sh: unsupported backend '$BACKEND' (expected: nemotron, diarizen, sherpa-onnx, or pyannote)" >&2
     exit 1
     ;;
 esac

@@ -138,7 +138,7 @@ fn default_turn_gap() -> f64 {
     0.25
 }
 fn default_diarize_backend() -> String {
-    "diarizen".into()
+    "nemotron".into()
 }
 fn default_diarize_device() -> String {
     "auto".into()
@@ -628,6 +628,7 @@ pub fn parse_cli_line(state: &mut PipelineState, line: &str) {
     } else if trimmed.starts_with("==> Running pyannote.audio")
         || trimmed.starts_with("==> Running sherpa-onnx")
         || trimmed.starts_with("==> Running DiariZen")
+        || trimmed.starts_with("==> Running Nemotron")
     {
         set_step(state, "diarize", StepStatus::Active, "running");
         state.vram_handoff = "Diarizer active on GPU".into();
@@ -1220,17 +1221,17 @@ mod tests {
     }
 
     #[test]
-    fn diarize_defaults_to_token_free_diarizen_backend() {
+    fn diarize_defaults_to_token_free_nemotron_backend() {
         let req: PipelineRequest = serde_json::from_str(r#"{"media_path":"/m/film.mp4"}"#).unwrap();
-        assert_eq!(req.diarize_backend, "diarizen");
+        assert_eq!(req.diarize_backend, "nemotron");
         let args = build_diarize_args(&req, Path::new("/m/film.rttm"));
         let pos = args.iter().position(|a| a == "--backend").unwrap();
-        assert_eq!(args[pos + 1], "diarizen");
+        assert_eq!(args[pos + 1], "nemotron");
 
         let mut st = PipelineState::default();
         parse_cli_line(
             &mut st,
-            "==> Running DiariZen diarization (BUT-FIT/diarizen-wavlm-large-s80-md-v2) -> /m/film.rttm ...",
+            "==> Running Nemotron 3 Diarization (nvidia/Nemotron-3-Diarization) -> /m/film.rttm ...",
         );
         let step = st.steps.iter().find(|s| s.id == "diarize").unwrap();
         assert_eq!(step.status, StepStatus::Active);

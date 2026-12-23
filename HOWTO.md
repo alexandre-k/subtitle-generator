@@ -11,23 +11,28 @@ And on the receiver-side we open VLC and connect through `http` with: `http://19
 
 `subs-rs` keeps Whisper and LLM translation fast on 4 GB VRAM GPUs by decoupling acoustic speaker diarization through a standard RTTM file. It works across English, French, Japanese, Hindi, Spanish, and Chinese without relying on English-only `tdrz`.
 
-## Token-free Setup (DiariZen, default)
+## Token-free Setup (Nemotron 3 Diarization, default)
 
-`scripts/diarize_rttm.sh` uses [DiariZen](https://github.com/BUTSpeechFIT/DiariZen) (`BUT-FIT/diarizen-wavlm-large-s80-md-v2`) by default. Its weights and its speaker-embedding model (`pyannote/wespeaker-voxceleb-resnet34-LM`) are public, so **no Hugging Face account, token, or gated-model approval is needed**. On published benchmarks it beats `pyannote/speaker-diarization-3.1` everywhere (DER, no collar: VoxConverse 9.1 vs 11.3, MSDWild 15.8 vs 25.3, DIHARD3 14.5 vs 21.7, AMI 13.9 vs 22.4), it has no fixed speaker limit (speakers are found by clustering), and it handles up to 4 overlapping speakers. The weights are licensed CC BY-NC 4.0 (non-commercial use).
+`scripts/diarize_rttm.sh` uses [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) by default. The repository is public and not gated, so **no Hugging Face account or token is needed**, and its OpenMDW-1.1 license allows commercial use. It runs through Hugging Face Transformers (`>= 5.27.1`) on a current PyTorch, so it works with recent NVIDIA drivers and GPUs (RTX 20xx through RTX 50xx).
 
-Install it once into its own venv (`~/.venvs/diarizen`, Python 3.10 + PyTorch 2.1.1 CUDA 12.1, as DiariZen pins):
+On NVIDIA's model card it cuts DER on DIHARD III from 19.09% to 12.73% against the earlier Streaming Sortformer v2.1 (no collar, offline 30.4 s setting); DiariZen Large v2 reports 14.5% and pyannote 3.1 21.7% on the same set. It handles overlapping speech and **tracks at most 8 speakers per file**: for a film with a larger speaking cast, use the DiariZen backend below.
+
+Install it once into its own venv (`~/.venvs/nemotron`, Python 3.12):
 
 ```sh
-./scripts/setup_diarize.sh           # GPU (CUDA 12.1 wheels)
-./scripts/setup_diarize.sh --cpu     # CPU-only wheels
-./scripts/setup_diarize.sh --sherpa  # also add the light sherpa-onnx CPU backend
+./scripts/setup_diarize.sh                  # PyTorch build chosen from nvidia-smi (CUDA 12.x -> cu128, 13.x -> latest)
+./scripts/setup_diarize.sh --cpu            # CPU-only PyTorch wheels
+./scripts/setup_diarize.sh --torch-index https://download.pytorch.org/whl/cu126   # pick a build yourself
+./scripts/setup_diarize.sh --sherpa         # also add the light sherpa-onnx CPU backend
 ```
 
-The script uses [`uv`](https://github.com/astral-sh/uv) to fetch a private Python 3.10 if available (otherwise it needs `python3.10` on `PATH`), clones DiariZen at a pinned commit into `~/.local/share/subs-rs/DiariZen`, and pre-downloads the model weights.
+The script uses [`uv`](https://github.com/astral-sh/uv) to fetch a private Python 3.12 if available (otherwise it needs `python3.12` on `PATH`) and pre-downloads the model (~400 MB).
 
-**4 GB VRAM:** DiariZen's WavLM-Large is pruned to 63M parameters, and the script runs it with `--batch-size 8`, which keeps it well under 4 GB; it prints `DiariZen peak VRAM: ... MiB` at the end. If CUDA still runs out of memory, it halves the batch size automatically and finally falls back to the CPU. Whisper and the diarizer never share the GPU: both take the same GPU lock and run one after the other, and local `llama-swap` models are unloaded first.
+**4 GB VRAM:** the model has 99M parameters and runs in bf16 on RTX 30xx and newer (fp32 on older GPUs). It walks the whole film in 3.4 s chunks with a bounded speaker cache, so speaker numbers stay consistent across the film and GPU memory barely grows with its length. Audio features are computed in 60 s blocks, which keeps RAM to about 1.6 GB for one hour of audio on CPU. It prints `Nemotron peak VRAM: ... MiB` at the end and falls back to the CPU on an out-of-memory error. Whisper and the diarizer never share the GPU: both take the same GPU lock and run one after the other, and local `llama-swap` models are unloaded first.
 
-**Lighter CPU option:** `--backend sherpa-onnx` (`pip install sherpa-onnx`) runs the ONNX export of pyannote segmentation-3.0 with WeSpeaker ResNet34 embeddings, downloaded automatically from the sherpa-onnx GitHub releases into `~/.cache/subs-rs/sherpa-onnx`. It is fast but less accurate than DiariZen; pass equal `--min-speakers`/`--max-speakers` to fix the speaker count, or tune `--cluster-threshold` (lower = more speakers).
+**DiariZen (more than 8 speakers):** `--backend diarizen` runs [DiariZen](https://github.com/BUTSpeechFIT/DiariZen) Large v2 (`BUT-FIT/diarizen-wavlm-large-s80-md-v2`), also public and token-free, with no speaker limit (speakers are found by clustering). On its published benchmarks it beats pyannote 3.1 everywhere (DER, no collar: VoxConverse 9.1 vs 11.3, MSDWild 15.8 vs 25.3, DIHARD3 14.5 vs 21.7). It pins PyTorch 2.1.1 (CUDA 12.1), which may not run on the newest GPUs, and its weights are CC BY-NC 4.0 (non-commercial use). Install it with `./scripts/setup_diarize.sh --backend diarizen` (`~/.venvs/diarizen`, Python 3.10); it runs with `--batch-size 8`, halves the batch on an out-of-memory error, then falls back to the CPU.
+
+**Lighter CPU option:** `--backend sherpa-onnx` (`pip install sherpa-onnx`) runs the ONNX export of pyannote segmentation-3.0 with WeSpeaker ResNet34 embeddings, downloaded automatically from the sherpa-onnx GitHub releases into `~/.cache/subs-rs/sherpa-onnx`. It is fast but less accurate; pass equal `--min-speakers`/`--max-speakers` to fix the speaker count, or tune `--cluster-threshold` (lower = more speakers).
 
 ### Legacy: `pyannote.audio` 3.1 (needs `HF_TOKEN`)
 
@@ -65,9 +70,11 @@ ffmpeg -nostdin -loglevel error -y -i "movie.mkv" -map 0:a:0 -vn -ac 1 -ar 16000
 ## 2. Generate `movie.rttm`
 
 ```sh
-# DiariZen (default backend, GPU or CPU, no token)
+# Nemotron 3 Diarization (default backend, GPU or CPU, no token)
 ./scripts/diarize_rttm.sh "movie.mp4" --audio-stream 0 --duration 10m -o movie_10m.rttm
-./scripts/diarize_rttm.sh "movie.mp4" --audio-stream 0 --min-speakers 2 --max-speakers 10
+
+# DiariZen (no token, no speaker limit; speaker-count hints apply)
+./scripts/diarize_rttm.sh "movie.mp4" --backend diarizen --min-speakers 2 --max-speakers 12
 
 # sherpa-onnx (CPU only, lightweight)
 ./scripts/diarize_rttm.sh "movie.mp4" --backend sherpa-onnx
@@ -76,7 +83,7 @@ ffmpeg -nostdin -loglevel error -y -i "movie.mkv" -map 0:a:0 -vn -ac 1 -ar 16000
 HF_TOKEN=hf_xxx ./scripts/diarize_rttm.sh "movie.mp4" --backend pyannote
 ```
 
-Optional `--min-speakers` / `--max-speakers` hints reduce cluster fragmentation caused by singing, music, or background noise in films.
+With DiariZen, pyannote, or sherpa-onnx, optional `--min-speakers` / `--max-speakers` hints reduce cluster fragmentation caused by singing, music, or background noise in films (Nemotron finds up to 8 speakers itself).
 
 ## 3. Run `subs-rs` with Shorter Subtitles & Speaker Separation
 
@@ -104,7 +111,7 @@ With an RTTM file, a quick exchange between two speakers is shown as one dialogu
 - Home.
 ```
 
-`subs-rs` does this when both lines are complete utterances (ending in `.`, `?`, `!`, `…`, `。`, ...), each fits on one line (`--source-max-chars`), they are at most 1.2 s apart, and the combined cue stays short enough to read. Translation (`--to`) keeps the two lines separate. Pass `--no-speaker-dashes` to keep every speaker in their own cue, or use `--speaker-labels` (`[S1] `, `[S2] `, ...) for interviews or debugging.
+`subs-rs` does this when both lines are complete utterances (ending in `.`, `?`, `!`, `…`, `。`, ...), each fits on one line (`--source-max-chars`), they are at most 1.2 s apart, and the combined cue stays short enough to read. The SRT (and the GUI's VTT/ASS export) always writes the two speakers on separate lines, even with `--max-lines 1`, and translation (`--to`) keeps them separate too. Pass `--no-speaker-dashes` to keep every speaker in their own cue, or use `--speaker-labels` (`[S1] `, `[S2] `, ...) for interviews or debugging.
 
 ## Fewer Invented Words (Silero VAD)
 

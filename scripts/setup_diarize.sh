@@ -1,47 +1,68 @@
 #!/usr/bin/env bash
-# setup_diarize.sh: one-time, token-free install of the DiariZen speaker diarization backend used by
-# scripts/diarize_rttm.sh (default backend). No Hugging Face account, token, or gated model is needed:
-# DiariZen (BUT-FIT/diarizen-wavlm-large-s80-md-v2) and its speaker-embedding model
-# (pyannote/wespeaker-voxceleb-resnet34-LM) are public repositories.
+# setup_diarize.sh: one-time, token-free install of a speaker diarization backend for
+# scripts/diarize_rttm.sh. No Hugging Face account, token, or gated model is needed.
+#
+#   nemotron (default)  NVIDIA Nemotron 3 Diarization via Hugging Face Transformers, on a current
+#                       PyTorch (Python 3.12, venv ~/.venvs/nemotron). Up to 8 speakers.
+#   diarizen            DiariZen WavLM-Large-s80-v2 (Python 3.10, torch 2.1.1 as DiariZen pins,
+#                       venv ~/.venvs/diarizen). No speaker limit; weights are non-commercial.
 #
 # Usage:
-#   ./scripts/setup_diarize.sh                 # CUDA 12.1 PyTorch (RTX 20xx/30xx/40xx, 4 GB VRAM is enough)
-#   ./scripts/setup_diarize.sh --cpu           # CPU-only PyTorch wheels (smaller download)
-#   ./scripts/setup_diarize.sh --no-prefetch   # skip downloading the model weights now
-#   ./scripts/setup_diarize.sh --sherpa        # also install the lightweight CPU sherpa-onnx fallback
+#   ./scripts/setup_diarize.sh                       # Nemotron, PyTorch build picked from nvidia-smi
+#   ./scripts/setup_diarize.sh --cpu                 # CPU-only PyTorch wheels (smaller download)
+#   ./scripts/setup_diarize.sh --backend diarizen    # DiariZen instead
+#   ./scripts/setup_diarize.sh --torch-index URL     # force a PyTorch wheel index (e.g. .../whl/cu126)
+#   ./scripts/setup_diarize.sh --no-prefetch         # skip downloading the model weights now
+#   ./scripts/setup_diarize.sh --sherpa              # also install the light sherpa-onnx CPU backend
 set -euo pipefail
 
-VENV="${DIARIZEN_VENV:-$HOME/.venvs/diarizen}"
+BACKEND="nemotron"
+VENV=""
 SRC="${DIARIZEN_SRC:-$HOME/.local/share/subs-rs/DiariZen}"
 # Pinned DiariZen commit (main as of 2026-08-04) so installs stay reproducible.
 DIARIZEN_REPO="https://github.com/BUTSpeechFIT/DiariZen.git"
 DIARIZEN_REF="844f5555b0a98acd0931511fc641a8c5b8ba92c7"
-MODEL="${DIARIZEN_MODEL:-BUT-FIT/diarizen-wavlm-large-s80-md-v2}"
-PY_VERSION="3.10"
-TORCH_INDEX="https://download.pytorch.org/whl/cu121"
+MODEL=""
+TORCH_INDEX=""
+CPU=0
 PREFETCH=1
 SHERPA=0
+PT="https://download.pytorch.org/whl"
 
 say()  { printf '\e[1;32m==>\e[0m %s\n' "$*"; }
+warn() { printf '\e[1;33m!!\e[0m  %s\n' "$*" >&2; }
 die()  { printf '\e[1;31mxx\e[0m  %s\n' "$*" >&2; exit 1; }
 
 while (( $# > 0 )); do
   case "$1" in
-    --cpu) TORCH_INDEX="https://download.pytorch.org/whl/cpu"; shift ;;
+    --backend) BACKEND="${2:?missing value for $1}"; shift 2 ;;
+    --cpu) CPU=1; shift ;;
+    --torch-index) TORCH_INDEX="${2:?missing value for $1}"; shift 2 ;;
     --venv) VENV="${2:?missing value for $1}"; shift 2 ;;
     --src) SRC="${2:?missing value for $1}"; shift 2 ;;
     --model) MODEL="${2:?missing value for $1}"; shift 2 ;;
     --no-prefetch) PREFETCH=0; shift ;;
     --sherpa) SHERPA=1; shift ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
 done
 
-command -v git >/dev/null || die "git is required"
+case "$BACKEND" in
+  nemotron)
+    VENV="${VENV:-${NEMOTRON_VENV:-$HOME/.venvs/nemotron}}"
+    MODEL="${MODEL:-${NEMOTRON_MODEL:-nvidia/Nemotron-3-Diarization}}"
+    PY_VERSION="3.12"
+    ;;
+  diarizen)
+    VENV="${VENV:-${DIARIZEN_VENV:-$HOME/.venvs/diarizen}}"
+    MODEL="${MODEL:-${DIARIZEN_MODEL:-BUT-FIT/diarizen-wavlm-large-s80-md-v2}}"
+    PY_VERSION="3.10"   # torch 2.1.1 ships wheels for Python 3.8-3.11 only
+    ;;
+  *) die "unknown backend '$BACKEND' (expected: nemotron or diarizen)" ;;
+esac
 
-# DiariZen pins torch 2.1.1, which ships wheels for Python 3.8-3.11 only. Prefer uv (downloads a
-# private Python 3.10 without touching the system), else use an installed python3.10.
+# Prefer uv (downloads a private Python without touching the system), else an installed pythonX.Y.
 if [[ ! -x "$VENV/bin/python" ]]; then
   mkdir -p "$(dirname "$VENV")"
   if command -v uv >/dev/null 2>&1; then
@@ -63,37 +84,97 @@ pip_install() {
   fi
 }
 
-if [[ ! -d "$SRC/.git" ]]; then
-  say "Cloning DiariZen into $SRC"
-  mkdir -p "$(dirname "$SRC")"
-  git clone --quiet "$DIARIZEN_REPO" "$SRC"
-fi
-git -C "$SRC" fetch --quiet origin "$DIARIZEN_REF" 2>/dev/null || git -C "$SRC" fetch --quiet origin
-git -C "$SRC" checkout --quiet "$DIARIZEN_REF"
+# Pick the PyTorch wheel index for a current PyTorch from the driver's CUDA version (nvidia-smi).
+# CUDA 12.8 wheels cover RTX 20xx through RTX 50xx (Blackwell) and run on any CUDA 12 driver.
+pick_torch_index() {
+  if (( CPU )); then
+    echo "$PT/cpu"
+    return
+  fi
+  local cuda=""
+  if command -v nvidia-smi >/dev/null 2>&1; then
+    cuda="$(nvidia-smi 2>/dev/null | sed -n 's/.*CUDA Version: *\([0-9][0-9]*\)\.\([0-9]*\).*/\1.\2/p' | head -1)"
+  fi
+  if [[ -z "$cuda" ]]; then
+    warn "nvidia-smi not found or shows no CUDA version; installing CPU PyTorch"
+    echo "$PT/cpu"
+  elif (( ${cuda%%.*} >= 13 )); then
+    echo "pypi"   # PyPI's default Linux wheels are the newest CUDA 13 build
+  elif (( ${cuda%%.*} == 12 )); then
+    echo "$PT/cu128"
+  else
+    warn "NVIDIA driver supports CUDA $cuda only; update the driver for current PyTorch. Trying CUDA 11.8 wheels."
+    echo "$PT/cu118"
+  fi
+}
 
-say "Installing PyTorch 2.1.1 ($TORCH_INDEX)"
-if ! pip_install "torch==2.1.1" "torchaudio==2.1.1" --index-url "$TORCH_INDEX"; then
-  # PyPI's Linux torch 2.1.1 wheel is the CUDA 12.1 build (it also runs on CPU).
-  say "PyTorch index unreachable; falling back to PyPI wheels"
-  pip_install "torch==2.1.1" "torchaudio==2.1.1"
-fi
+install_torch() {
+  local index="$1"
+  shift
+  if [[ "$index" == "pypi" ]]; then
+    pip_install "$@"
+  elif ! pip_install "$@" --index-url "$index"; then
+    say "PyTorch index $index unreachable; falling back to PyPI wheels"
+    pip_install "$@"
+  fi
+}
 
-# Only the packages DiariZen inference needs (its requirements.txt also lists training/notebook
-# tools such as jupyterlab, pesq and tensorboard).
-say "Installing DiariZen and its bundled pyannote.audio fork"
-pip_install -c "$SRC/constraints.txt" \
-  "numpy==1.26.4" "accelerate==1.6.0" einops scipy librosa soundfile toml tqdm torchinfo \
-  psutil pandas pyyaml h5py joblib
-pip_install -c "$SRC/constraints.txt" -e "$SRC/pyannote-audio"
-pip_install -c "$SRC/constraints.txt" --no-deps -e "$SRC"
+if [[ "$BACKEND" == "nemotron" ]]; then
+  index="${TORCH_INDEX:-$(pick_torch_index)}"
+  say "Installing current PyTorch ($index)"
+  install_torch "$index" torch
+  say "Installing Hugging Face Transformers (Nemotron 3 Diarization support)"
+  pip_install "transformers>=5.27.1" numpy
 
-if (( SHERPA )); then
-  say "Installing the sherpa-onnx CPU fallback backend"
-  pip_install sherpa-onnx
-fi
+  say "Checking the installation"
+  "$PY" - <<'PY'
+import torch
+from transformers import Nemotron3DiarizationForAudioFrameClassification  # noqa: F401
+cuda = torch.cuda.is_available()
+name = torch.cuda.get_device_name(0) if cuda else "cpu"
+print(f"   torch {torch.__version__} (CUDA {torch.version.cuda}) | GPU: {cuda} ({name})")
+PY
 
-say "Checking the installation"
-"$PY" - <<'PY'
+  if (( PREFETCH )); then
+    say "Downloading $MODEL (public, no token; ~400 MB)"
+    DIAR_MODEL="$MODEL" "$PY" - <<'PY'
+import os
+from transformers import AutoModelForAudioFrameClassification, AutoProcessor
+AutoProcessor.from_pretrained(os.environ["DIAR_MODEL"])
+AutoModelForAudioFrameClassification.from_pretrained(os.environ["DIAR_MODEL"])
+print("   ok")
+PY
+  fi
+else
+  command -v git >/dev/null || die "git is required"
+  if [[ ! -d "$SRC/.git" ]]; then
+    say "Cloning DiariZen into $SRC"
+    mkdir -p "$(dirname "$SRC")"
+    git clone --quiet "$DIARIZEN_REPO" "$SRC"
+  fi
+  git -C "$SRC" fetch --quiet origin "$DIARIZEN_REF" 2>/dev/null || git -C "$SRC" fetch --quiet origin
+  git -C "$SRC" checkout --quiet "$DIARIZEN_REF"
+
+  if (( CPU )); then
+    index="${TORCH_INDEX:-$PT/cpu}"
+  else
+    index="${TORCH_INDEX:-$PT/cu121}"
+  fi
+  say "Installing PyTorch 2.1.1 ($index), as DiariZen pins"
+  # PyPI's Linux torch 2.1.1 wheel (the fallback) is the CUDA 12.1 build; it also runs on CPU.
+  install_torch "$index" "torch==2.1.1" "torchaudio==2.1.1"
+
+  # Only the packages DiariZen inference needs (its requirements.txt also lists training/notebook
+  # tools such as jupyterlab, pesq and tensorboard).
+  say "Installing DiariZen and its bundled pyannote.audio fork"
+  pip_install -c "$SRC/constraints.txt" \
+    "numpy==1.26.4" "accelerate==1.6.0" einops scipy librosa soundfile toml tqdm torchinfo \
+    psutil pandas pyyaml h5py joblib
+  pip_install -c "$SRC/constraints.txt" -e "$SRC/pyannote-audio"
+  pip_install -c "$SRC/constraints.txt" --no-deps -e "$SRC"
+
+  say "Checking the installation"
+  "$PY" - <<'PY'
 import torch
 from diarizen.pipelines.inference import DiariZenPipeline  # noqa: F401
 cuda = torch.cuda.is_available()
@@ -101,14 +182,20 @@ name = torch.cuda.get_device_name(0) if cuda else "cpu"
 print(f"   torch {torch.__version__} | CUDA: {cuda} ({name})")
 PY
 
-if (( PREFETCH )); then
-  say "Downloading $MODEL and the speaker-embedding model (public, no token)"
-  DIARIZEN_MODEL="$MODEL" "$PY" - <<'PY'
+  if (( PREFETCH )); then
+    say "Downloading $MODEL and the speaker-embedding model (public, no token)"
+    DIARIZEN_MODEL="$MODEL" "$PY" - <<'PY'
 import os
 from huggingface_hub import hf_hub_download, snapshot_download
 print("  ", snapshot_download(os.environ["DIARIZEN_MODEL"]))
 print("  ", hf_hub_download("pyannote/wespeaker-voxceleb-resnet34-LM", "pytorch_model.bin"))
 PY
+  fi
 fi
 
-say "Done. Diarize with: ./scripts/diarize_rttm.sh movie.mp4   (backend: diarizen)"
+if (( SHERPA )); then
+  say "Installing the sherpa-onnx CPU backend"
+  pip_install sherpa-onnx
+fi
+
+say "Done. Diarize with: ./scripts/diarize_rttm.sh movie.mp4 --backend $BACKEND"
