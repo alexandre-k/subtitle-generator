@@ -86,6 +86,7 @@ distrobox enter "$BOX" -- bash -lc "
   [ \"${1:-}\" = --rebuild ] && cargo clean -p whisper-rs-sys || true
   cargo build --release --features cuda
   cargo build --release --manifest-path gui/Cargo.toml
+  cargo build --release --manifest-path gui/Cargo.toml --features geek --target-dir gui/target-geek
 "
 rec_time "CUDA Cargo build" $(( SECONDS - t0 ))
 
@@ -118,12 +119,17 @@ EOF
 chmod +x "$HOME/.local/bin/subs-rs"
 
 # The GUI needs no CUDA: it runs on the host and calls the subs-rs launcher above.
-cat > "$HOME/.local/bin/subs-rs-gui" <<EOF
+# subs-rs-gui is the standard UI, subs-rs-gui-geek the full-featured one.
+install_gui_launcher() { # name, binary
+  cat > "$HOME/.local/bin/$1" <<EOF
 #!/usr/bin/env bash
-# launcher: runs subs-rs-gui from '$HERE' (it finds subs-rs in ~/.local/bin)
-cd '$HERE' && exec '$HERE/gui/target/release/subs-rs-gui' "\$@"
+# launcher: runs $1 from '$HERE' (it finds subs-rs in ~/.local/bin)
+cd '$HERE' && exec '$2' "\$@"
 EOF
-chmod +x "$HOME/.local/bin/subs-rs-gui"
+  chmod +x "$HOME/.local/bin/$1"
+}
+install_gui_launcher subs-rs-gui "$HERE/gui/target/release/subs-rs-gui"
+install_gui_launcher subs-rs-gui-geek "$HERE/gui/target-geek/release/subs-rs-gui"
 
 # No ffmpeg check here: subs-rs uses the system ffmpeg when it has the eac3 decoder and otherwise
 # downloads a static build with full codecs on first use (unless --offline).
