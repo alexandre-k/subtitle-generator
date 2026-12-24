@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
-# setup.sh: build subs-rs with CUDA, inside a container that has NVIDIA's CUDA compiler. Run from this folder.
-#   ./setup.sh            build (first time ~5 GB container + ~10 min compile) and download the Whisper model
+# setup.sh: build subs-rs (with CUDA) and subs-rs-gui inside a container that has NVIDIA's CUDA
+# compiler, and install launchers for both in ~/.local/bin. Run from this folder.
+#   ./setup.sh            build (first time ~5 GB container + ~10 min compile)
 #   ./setup.sh --rebuild  rebuild after changing the code
-# Afterwards:  subs-rs movie.mkv   (a small launcher is put in ~/.local/bin)
+# Afterwards:  subs-rs movie.mkv   or   subs-rs-gui
+# Models and the diarization Python environment are not installed here: subs-rs downloads missing
+# Whisper/VAD models on first use, and scripts/diarize_rttm.sh sets up its environment on first use
+# (run `subs-rs --prepare [--diarize]` to do it ahead of time).
 set -euo pipefail
 
 BOX="cuda-dev"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-MODEL_DIR="$HOME/.cache/whisper-cpp"
-MODEL="ggml-large-v3-turbo-q5_0.bin"     # ~550 MB, fits the 4 GB GPU with room to spare
-MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$MODEL"
-VAD_MODEL="ggml-silero-v6.2.0.bin"        # ~0.9 MB Silero VAD, drops words invented over music/silence
-VAD_URL="https://huggingface.co/ggml-org/whisper-vad/resolve/main/$VAD_MODEL"
 TAGS=(13.0.2-devel-ubuntu24.04 13.0.1-devel-ubuntu24.04 13.0.0-devel-ubuntu24.04 12.9.1-devel-ubuntu24.04 12.8.1-devel-ubuntu24.04)
 export PATH="$HOME/.local/bin:$PATH"
 
@@ -87,28 +86,9 @@ distrobox enter "$BOX" -- bash -lc "
   export CARGO_BUILD_RUSTC_WRAPPER="" RUSTC_WRAPPER="" RUSTFLAGS="" CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc
   [ \"${1:-}\" = --rebuild ] && cargo clean -p whisper-rs-sys || true
   cargo build --release --features cuda
+  cargo build --release --manifest-path gui/Cargo.toml
 "
 rec_time "CUDA Cargo build" $(( SECONDS - t0 ))
-
-if [[ ! -s "$MODEL_DIR/$MODEL" ]]; then
-  t0=$SECONDS
-  say "Downloading the Whisper model ($MODEL, ~550 MB)"
-  mkdir -p "$MODEL_DIR"
-  curl -fL --retry 3 -C - --progress-bar -o "$MODEL_DIR/$MODEL.part" "$MODEL_URL"
-  mv "$MODEL_DIR/$MODEL.part" "$MODEL_DIR/$MODEL"
-  rec_time "Whisper model download" $(( SECONDS - t0 ))
-fi
-
-if [[ ! -s "$MODEL_DIR/$VAD_MODEL" ]]; then
-  say "Downloading the Silero VAD model ($VAD_MODEL, ~1 MB)"
-  mkdir -p "$MODEL_DIR"
-  if curl -fL --retry 3 --progress-bar -o "$MODEL_DIR/$VAD_MODEL.part" "$VAD_URL"; then
-    mv "$MODEL_DIR/$VAD_MODEL.part" "$MODEL_DIR/$VAD_MODEL"
-  else
-    rm -f "$MODEL_DIR/$VAD_MODEL.part"
-    warn "Could not download $VAD_MODEL; subs-rs will run without VAD speech gating."
-  fi
-fi
 
 mkdir -p "$HOME/.local/bin"
 cat > "$HOME/.local/bin/subs-rs" <<EOF
@@ -138,6 +118,14 @@ exec "\${DISTROBOX:-distrobox}" enter $BOX -- '$HERE/target/release/subs-rs' "\$
 EOF
 chmod +x "$HOME/.local/bin/subs-rs"
 
+# The GUI needs no CUDA: it runs on the host and calls the subs-rs launcher above.
+cat > "$HOME/.local/bin/subs-rs-gui" <<EOF
+#!/usr/bin/env bash
+# launcher: runs subs-rs-gui from '$HERE' so it finds scripts/diarize_rttm.sh
+cd '$HERE' && exec '$HERE/gui/target/release/subs-rs-gui' "\$@"
+EOF
+chmod +x "$HOME/.local/bin/subs-rs-gui"
+
 # Warn if host ffmpeg lacks eac3 (Dolby Digital Plus), which diarize_rttm.sh uses outside the container.
 if ! command -v ffmpeg >/dev/null 2>&1; then
   warn "Host ffmpeg not found (needed by scripts/diarize_rttm.sh for speaker diarization)."
@@ -162,4 +150,5 @@ rec_time "GPU check" $(( SECONDS - t0 ))
 say "Timing:"
 for line in "${TIMINGS[@]}"; do printf '%s\n' "$line"; done
 printf '  %-24s: %s\n' "Total" "$(fmt_s $(( SECONDS - SETUP_START )))"
-say "Done. Try:  subs-rs ~/Videos/movie.mkv     (subs-rs --help for options)"
+say "Done. Try:  subs-rs ~/Videos/movie.mkv   or   subs-rs-gui     (subs-rs --help for options)"
+say "The first run downloads the Whisper model (~550 MB) and the VAD model; 'subs-rs --prepare' does it now."

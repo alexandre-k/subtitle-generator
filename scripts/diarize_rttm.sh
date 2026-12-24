@@ -5,7 +5,7 @@
 # (gated, needs HF_TOKEN).
 #
 # Usage:
-#   ./scripts/setup_diarize.sh            # one-time Nemotron install (no token)
+#   ./scripts/diarize_rttm.sh --setup-only   # optional: install the backend now (else on first use)
 #   ./scripts/diarize_rttm.sh movie.mp4
 #   ./scripts/diarize_rttm.sh movie.mkv --audio-stream 1 --min-speakers 2 --max-speakers 8
 #   ./scripts/diarize_rttm.sh movie.mp4 --duration 10m
@@ -41,13 +41,15 @@ Options:
   --model-dir <DIR>         sherpa-onnx model directory (default: ~/.cache/subs-rs/sherpa-onnx,
                             downloaded automatically from the sherpa-onnx GitHub releases)
   --keep-wav                Keep the extracted temporary 16 kHz mono WAV
+  --setup-only              Only make sure the backend's Python environment is installed, then exit
+  --no-setup                Fail instead of installing a missing environment (also SUBS_RS_OFFLINE=1)
   -h, --help                Show this help and exit
 
 Backends:
   nemotron     NVIDIA Nemotron 3 Diarization (99M parameters, up to 8 speakers, overlap-aware) via
                Hugging Face Transformers on a current PyTorch. Public weights (OpenMDW-1.1, commercial
                use allowed), no Hugging Face token. GPU (bf16 on RTX 30xx and newer) or CPU; VRAM
-               stays flat however long the film. Install once with ./scripts/setup_diarize.sh
+               stays flat however long the film. Installed on first use (setup_diarize.sh)
                (venv: ~/.venvs/nemotron).
   diarizen     DiariZen WavLM-Large-s80-v2 (BUT-FIT). No speaker limit (clustering); public weights,
                no Hugging Face token. GPU (well under 4 GB VRAM at batch 8; prints its peak) or CPU.
@@ -153,6 +155,10 @@ LLM_URL_OPT="${LLM_URL:-http://127.0.0.1:${LLM_PORT:-9931}}"
 NO_UNLOAD_LLM=0
 MODEL_DIR=""
 KEEP_WAV=0
+SETUP_ONLY=0
+NO_SETUP=0
+[[ -n "${SUBS_RS_OFFLINE:-}" && "${SUBS_RS_OFFLINE}" != 0 ]] && NO_SETUP=1
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DIARIZEN_MODEL="${DIARIZEN_MODEL:-BUT-FIT/diarizen-wavlm-large-s80-md-v2}"
 NEMOTRON_MODEL="${NEMOTRON_MODEL:-nvidia/Nemotron-3-Diarization}"
 MODEL_SET=""
@@ -277,6 +283,14 @@ while (( $# > 0 )); do
       CLUSTER_THRESHOLD="${2:?missing value for $1}"
       shift 2
       ;;
+    --setup-only)
+      SETUP_ONLY=1
+      shift
+      ;;
+    --no-setup)
+      NO_SETUP=1
+      shift
+      ;;
     --keep-wav)
       KEEP_WAV=1
       shift
@@ -304,6 +318,90 @@ if [[ -n "$MODEL_SET" ]]; then
     diarizen) DIARIZEN_MODEL="$MODEL_SET" ;;
     *) echo "diarize_rttm.sh: --model applies to the nemotron and diarizen backends only" >&2; exit 1 ;;
   esac
+fi
+
+# Python for a backend: its own venv (or an *_PYTHON override); for sherpa-onnx, any of the known
+# venvs or python3 that already has the package.
+backend_python() {
+  case "$BACKEND" in
+    nemotron) echo "${NEMOTRON_PYTHON:-${NEMOTRON_VENV:-$HOME/.venvs/nemotron}/bin/python}" ;;
+    diarizen) echo "${DIARIZEN_PYTHON:-${DIARIZEN_VENV:-$HOME/.venvs/diarizen}/bin/python}" ;;
+    sherpa-onnx)
+      if [[ -n "${SHERPA_PYTHON:-}" ]]; then
+        echo "$SHERPA_PYTHON"
+        return
+      fi
+      local cand
+      for cand in "${SHERPA_VENV:-$HOME/.venvs/sherpa-onnx}/bin/python" \
+        "${NEMOTRON_VENV:-$HOME/.venvs/nemotron}/bin/python" \
+        "${DIARIZEN_VENV:-$HOME/.venvs/diarizen}/bin/python" python3; do
+        if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sherpa_onnx' 2>/dev/null; then
+          echo "$cand"
+          return
+        fi
+      done
+      echo "${SHERPA_VENV:-$HOME/.venvs/sherpa-onnx}/bin/python"
+      ;;
+  esac
+}
+
+backend_ready() {
+  local py check
+  py="$(backend_python)"
+  case "$BACKEND" in
+    nemotron) check='import numpy, torch; from transformers import Nemotron3DiarizationForAudioFrameClassification' ;;
+    diarizen) check='import torch; from diarizen.pipelines.inference import DiariZenPipeline' ;;
+    sherpa-onnx) check='import numpy, sherpa_onnx' ;;
+    *) return 0 ;;
+  esac
+  [[ -x "$py" ]] || command -v "$py" >/dev/null 2>&1 || return 1
+  "$py" -c "$check" >/dev/null 2>&1
+}
+
+# Install a missing Python environment with setup_diarize.sh (one time), streaming its output.
+# A file lock keeps concurrent runs (e.g. two GUI jobs) from installing the same venv twice.
+ensure_backend() {
+  [[ "$BACKEND" == pyannote ]] && return 0  # legacy: needs HF_TOKEN, never auto-installed
+  case "$BACKEND" in
+    nemotron|diarizen|sherpa-onnx) ;;
+    *) return 0 ;;  # rejected with a clear message below
+  esac
+  backend_ready && return 0
+  if (( NO_SETUP )); then
+    echo "diarize_rttm.sh: the $BACKEND environment is not installed and --no-setup/--offline is set." >&2
+    echo "  Install it with: ./scripts/setup_diarize.sh --backend $BACKEND" >&2
+    exit 1
+  fi
+  local lock="${HOME:-/tmp}/.cache/subs-rs/diarize-setup.lock"
+  mkdir -p "$(dirname "$lock")" 2>/dev/null || true
+  if command -v flock >/dev/null 2>&1; then
+    exec 8>"$lock"
+    if ! flock -n 8; then
+      echo "==> Waiting for another diarization setup to finish ..."
+      flock 8
+    fi
+  fi
+  if ! backend_ready; then
+    echo "==> Setting up the $BACKEND diarization environment (one-time download and install; this can take several minutes) ..."
+    local setup_args=(--backend "$BACKEND")
+    [[ "${DEVICE,,}" == cpu ]] && setup_args+=(--cpu)
+    bash "$SCRIPT_DIR/setup_diarize.sh" "${setup_args[@]}"
+    if ! backend_ready; then
+      echo "diarize_rttm.sh: setup finished but the $BACKEND environment still does not import" >&2
+      exit 1
+    fi
+    echo "==> $BACKEND diarization environment ready"
+  fi
+  if command -v flock >/dev/null 2>&1; then
+    flock -u 8 || true
+    exec 8>&-
+  fi
+}
+
+ensure_backend
+if (( SETUP_ONLY )); then
+  echo "==> $BACKEND diarization environment is ready"
+  exit 0
 fi
 
 if [[ -z "$MEDIA" ]]; then
@@ -359,6 +457,12 @@ else
   trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 fi
 
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  echo "diarize_rttm.sh: ffmpeg not found. Install it (Fedora Atomic: rpm-ostree install ffmpeg-free" >&2
+  echo "  libavcodec-freeworld; Fedora: dnf with RPM Fusion; Ubuntu: sudo apt install ffmpeg;" >&2
+  echo "  macOS: brew install ffmpeg; Windows: winget install Gyan.FFmpeg)." >&2
+  exit 1
+fi
 echo "==> Extracting 16 kHz mono WAV with ffmpeg ..."
 FFMPEG_ARGS=(-nostdin -loglevel error -y)
 if (( HAS_START )); then
@@ -729,15 +833,7 @@ PY
     ;;
 
   sherpa-onnx)
-    SHERPA_PY="${SHERPA_PYTHON:-}"
-    if [[ -z "$SHERPA_PY" ]]; then
-      for cand in "${DIARIZEN_VENV:-$HOME/.venvs/diarizen}/bin/python" python3; do
-        if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sherpa_onnx' 2>/dev/null; then
-          SHERPA_PY="$cand"
-          break
-        fi
-      done
-    fi
+    SHERPA_PY="$(backend_python)"
     if [[ -z "$SHERPA_PY" ]]; then
       echo "diarize_rttm.sh: Python package sherpa-onnx not found (pip install sherpa-onnx)" >&2
       exit 1

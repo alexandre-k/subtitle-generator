@@ -202,9 +202,31 @@ pub fn is_gpu_lock_held() -> bool {
     }
 }
 
+/// Whisper/VAD model folder, as `subs-rs` resolves it: the OS cache folder + `whisper-cpp`
+/// (`~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on Windows), unless the
+/// default model already sits in the legacy `~/.cache/whisper-cpp`.
 pub fn whisper_cache_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-    PathBuf::from(home).join(".cache/whisper-cpp")
+    let mut dirs_list: Vec<PathBuf> = Vec::new();
+    if let Some(cache) = dirs::cache_dir() {
+        dirs_list.push(cache.join("whisper-cpp"));
+    }
+    if let Some(home) = dirs::home_dir() {
+        let legacy = home.join(".cache").join("whisper-cpp");
+        if !dirs_list.contains(&legacy) {
+            dirs_list.push(legacy);
+        }
+    }
+    if dirs_list.is_empty() {
+        return std::env::temp_dir().join("whisper-cpp");
+    }
+    dirs_list
+        .iter()
+        .find(|d| {
+            std::fs::metadata(d.join("ggml-large-v3-turbo-q5_0.bin"))
+                .is_ok_and(|m| m.is_file() && m.len() > 0)
+        })
+        .unwrap_or(&dirs_list[0])
+        .clone()
 }
 
 pub fn parse_nvidia_smi_csv(raw: &str) -> Option<GpuTelemetry> {

@@ -17,7 +17,7 @@ And on the receiver-side we open VLC and connect through `http` with: `http://19
 
 On NVIDIA's model card it cuts DER on DIHARD III from 19.09% to 12.73% against the earlier Streaming Sortformer v2.1 (no collar, offline 30.4 s setting); DiariZen Large v2 reports 14.5% and pyannote 3.1 21.7% on the same set. It handles overlapping speech and **tracks at most 8 speakers per file**: for a film with a larger speaking cast, use the DiariZen backend below.
 
-Install it once into its own venv (`~/.venvs/nemotron`, Python 3.12):
+It lives in its own venv (`~/.venvs/nemotron`, Python 3.12). `diarize_rttm.sh` (and so `subs-rs --diarize` and the GUI) installs it the first time the backend is used, under a lock so two runs never install it at once, and shows the install output live; `--no-setup` (or `SUBS_RS_OFFLINE=1`) makes it fail instead. To install ahead of time, or with other options:
 
 ```sh
 ./scripts/setup_diarize.sh                  # PyTorch build chosen from nvidia-smi (CUDA 12.x -> cu128, 13.x -> latest)
@@ -32,7 +32,7 @@ The script uses [`uv`](https://github.com/astral-sh/uv) to fetch a private Pytho
 
 **DiariZen (more than 8 speakers):** `--backend diarizen` runs [DiariZen](https://github.com/BUTSpeechFIT/DiariZen) Large v2 (`BUT-FIT/diarizen-wavlm-large-s80-md-v2`), also public and token-free, with no speaker limit (speakers are found by clustering). On its published benchmarks it beats pyannote 3.1 everywhere (DER, no collar: VoxConverse 9.1 vs 11.3, MSDWild 15.8 vs 25.3, DIHARD3 14.5 vs 21.7). It pins PyTorch 2.1.1 (CUDA 12.1), which may not run on the newest GPUs, and its weights are CC BY-NC 4.0 (non-commercial use). Install it with `./scripts/setup_diarize.sh --backend diarizen` (`~/.venvs/diarizen`, Python 3.10); it runs with `--batch-size 8`, halves the batch on an out-of-memory error, then falls back to the CPU.
 
-**Lighter CPU option:** `--backend sherpa-onnx` (`pip install sherpa-onnx`) runs the ONNX export of pyannote segmentation-3.0 with WeSpeaker ResNet34 embeddings, downloaded automatically from the sherpa-onnx GitHub releases into `~/.cache/subs-rs/sherpa-onnx`. It is fast but less accurate; pass equal `--min-speakers`/`--max-speakers` to fix the speaker count, or tune `--cluster-threshold` (lower = more speakers).
+**Lighter CPU option:** `--backend sherpa-onnx` (its own `~/.venvs/sherpa-onnx`, set up on first use) runs the ONNX export of pyannote segmentation-3.0 with WeSpeaker ResNet34 embeddings, downloaded automatically from the sherpa-onnx GitHub releases into `~/.cache/subs-rs/sherpa-onnx`. It is fast but less accurate; pass equal `--min-speakers`/`--max-speakers` to fix the speaker count, or tune `--cluster-threshold` (lower = more speakers).
 
 ### Legacy: `pyannote.audio` 3.1 (needs `HF_TOKEN`)
 
@@ -115,4 +115,4 @@ With an RTTM file, a quick exchange between two speakers is shown as one dialogu
 
 ## Fewer Invented Words (Silero VAD)
 
-Whisper sometimes writes words nobody said over music, room tone, or silence. `subs-rs` runs Silero VAD on the CPU before Whisper (`~/.cache/whisper-cpp/ggml-silero-v6.2.0.bin`, downloaded by `./setup.sh`; `--vad-model` to point elsewhere) and drops words that fall outside both the VAD speech and the RTTM speech (with 0.3 s of slack for Whisper's timestamp drift). The run log reports `Dropped N word(s) Whisper placed outside detected speech`. Lower `--vad-threshold` (default `0.35`) if quiet lines go missing, or pass `--no-vad` to turn the filter off. Add `--max-lines 1` for strict single-line subtitles (which also flushes every speaker turn to its own cue).
+Whisper sometimes writes words nobody said over music, room tone, or silence. `subs-rs` runs Silero VAD on the CPU before Whisper (`ggml-silero-v6.2.0.bin` in the Whisper model folder, downloaded on first use; `--vad-model` to point elsewhere) and drops words that fall outside both the VAD speech and the RTTM speech (with 0.3 s of slack for Whisper's timestamp drift). The run log reports `Dropped N word(s) Whisper placed outside detected speech`. Lower `--vad-threshold` (default `0.35`) if quiet lines go missing, or pass `--no-vad` to turn the filter off. Add `--max-lines 1` for strict single-line subtitles (which also flushes every speaker turn to its own cue).

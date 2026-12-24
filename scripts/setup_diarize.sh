@@ -6,6 +6,9 @@
 #                       PyTorch (Python 3.12, venv ~/.venvs/nemotron). Up to 8 speakers.
 #   diarizen            DiariZen WavLM-Large-s80-v2 (Python 3.10, torch 2.1.1 as DiariZen pins,
 #                       venv ~/.venvs/diarizen). No speaker limit; weights are non-commercial.
+#   sherpa-onnx         Light CPU-only backend (Python 3.12, venv ~/.venvs/sherpa-onnx).
+#
+# scripts/diarize_rttm.sh runs this automatically the first time a backend is used.
 #
 # Usage:
 #   ./scripts/setup_diarize.sh                       # Nemotron, PyTorch build picked from nvidia-smi
@@ -43,7 +46,7 @@ while (( $# > 0 )); do
     --model) MODEL="${2:?missing value for $1}"; shift 2 ;;
     --no-prefetch) PREFETCH=0; shift ;;
     --sherpa) SHERPA=1; shift ;;
-    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
 done
@@ -59,7 +62,11 @@ case "$BACKEND" in
     MODEL="${MODEL:-${DIARIZEN_MODEL:-BUT-FIT/diarizen-wavlm-large-s80-md-v2}}"
     PY_VERSION="3.10"   # torch 2.1.1 ships wheels for Python 3.8-3.11 only
     ;;
-  *) die "unknown backend '$BACKEND' (expected: nemotron or diarizen)" ;;
+  sherpa-onnx)
+    VENV="${VENV:-${SHERPA_VENV:-$HOME/.venvs/sherpa-onnx}}"
+    PY_VERSION="3.12"
+    ;;
+  *) die "unknown backend '$BACKEND' (expected: nemotron, diarizen, or sherpa-onnx)" ;;
 esac
 
 # Prefer uv (downloads a private Python without touching the system), else an installed pythonX.Y.
@@ -134,7 +141,11 @@ install_torch() {
   fi
 }
 
-if [[ "$BACKEND" == "nemotron" ]]; then
+if [[ "$BACKEND" == "sherpa-onnx" ]]; then
+  say "Installing sherpa-onnx (CPU)"
+  pip_install sherpa-onnx numpy
+  "$PY" -c 'import sherpa_onnx; print("   sherpa-onnx", sherpa_onnx.__version__)'
+elif [[ "$BACKEND" == "nemotron" ]]; then
   index="${TORCH_INDEX:-}"
   if [[ -z "$index" ]]; then
     index="$(pick_torch_index)" || index="$PT/cu128"

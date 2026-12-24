@@ -76,10 +76,19 @@ Run the setup script from the repository root on the **host** (not inside a tool
 
 1. Creates a Distrobox/Podman container named `cuda-dev` from an `nvidia/cuda:*-devel-ubuntu24.04` image with `--nvidia` GPU access and build tools (`build-essential`, `cmake`, `clang`, `libclang-dev`, `pkg-config`, `curl`, `ffmpeg`, `git`).
 2. Installs Rust inside the container if missing and compiles `subs-rs` with `--release --features cuda` targeting `CMAKE_CUDA_ARCHITECTURES=86` (RTX 3050 Ti). Host `~/.cargo/config.toml` wrappers/linkers (such as `sccache` / `mold`) are overridden automatically.
-3. Downloads `ggml-large-v3-turbo-q5_0.bin` (~550 MB, fits comfortably in 4 GB VRAM) to `~/.cache/whisper-cpp/`.
-4. Installs a toolbox-safe launcher wrapper at `~/.local/bin/subs-rs` (works from both the host and inside toolboxes/containers via `flatpak-spawn --host` / `distrobox-host-exec`), warns if host `ffmpeg` lacks the `eac3` decoder, and verifies GPU visibility via `nvidia-smi -L`.
+3. Builds the GUI (`gui/target/release/subs-rs-gui`) in the same container.
+4. Installs launchers at `~/.local/bin/subs-rs-gui` and a toolbox-safe `~/.local/bin/subs-rs` (works from both the host and inside toolboxes/containers via `flatpak-spawn --host` / `distrobox-host-exec`), warns if host `ffmpeg` lacks the `eac3` decoder, and verifies GPU visibility via `nvidia-smi -L`.
 
 After making code changes, rebuild with `./setup.sh` (or `./setup.sh --rebuild` to also clean `whisper-rs-sys`).
+
+### First run: models and diarization download themselves
+
+`setup.sh` downloads no models. The first time `subs-rs` (or a GUI job) runs, it checks `ffmpeg` and its `eac3` decoder, then downloads whatever is missing:
+
+- `ggml-large-v3-turbo-q5_0.bin` (~550 MB, fits comfortably in 4 GB VRAM) and the Silero VAD model `ggml-silero-v6.2.0.bin` (~1 MB), into the OS cache folder: `~/.cache/whisper-cpp` on Linux, `~/Library/Caches/whisper-cpp` on macOS, `%LOCALAPPDATA%\whisper-cpp` on Windows (an existing `~/.cache/whisper-cpp` is still used). Downloads go to a `.part` file that is renamed when complete, with progress printed every 5%.
+- With `--diarize` (or diarization turned on in the GUI), the chosen backend's Python environment: `scripts/diarize_rttm.sh` runs `scripts/setup_diarize.sh` for it once and streams its output.
+
+A lock file keeps two runs, or two GUI jobs, from downloading the same model or installing the same environment at once. `subs-rs --prepare [--diarize]` does all of this ahead of time without a media file, and `--offline` (alias `--no-auto-download`) fails fast instead of downloading.
 
 ### Launch the Desktop GUI (`subs-rs Studio`)
 
@@ -123,11 +132,8 @@ cargo build --release --features metal
 mkdir -p ~/.local/bin
 cp target/release/subs-rs ~/.local/bin/subs-rs
 
-# 3. Download the Whisper model (~550 MB)
-mkdir -p ~/.cache/whisper-cpp
-curl -fL --retry 3 -C - --progress-bar \
-  -o ~/.cache/whisper-cpp/ggml-large-v3-turbo-q5_0.bin \
-  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+# 3. Optional: download the Whisper and VAD models now (otherwise the first run does it)
+subs-rs --prepare
 ```
 
 - **Translation (`--to`):** Run `llama-server` / `llama-swap` natively with Metal (unified memory lets larger models like `plamo3-8b` or `hy-mt2-7b` stay on GPU).
@@ -202,7 +208,11 @@ subs-rs movie.srt --start 25:00 --duration 10m --to ja
 | `--turn-gap <SECS>` | `0.25` | Pause threshold to flush on a sentence end or speaker change |
 | `--no-speaker-dashes` | `false` | Keep each speaker in their own cue instead of `- ` two-speaker dialogue cues (merged when both lines are complete, fit one line each, and are `<= 1.2s` apart) |
 | `--diarize-rttm <PATH>` | *(none)* | External RTTM speaker diarization file (multilingual: en, fr, ja, hi, es, zh, ...) |
-| `--vad-model <PATH>` | `~/.cache/whisper-cpp/ggml-silero-v6.2.0.bin` | Silero VAD model used to drop words Whisper invents outside speech (skipped with a note if the default file is missing) |
+| `--diarize` | `false` | Run `scripts/diarize_rttm.sh` first (setting up its Python environment on first use) and use the resulting `<media>.rttm` |
+| `--diarize-backend <NAME>` | `nemotron` | Backend for `--diarize`: `nemotron`, `diarizen`, `sherpa-onnx`, or `pyannote` |
+| `--offline`, `--no-auto-download` | `false` | Never download models or set up Python environments; fail fast if something is missing |
+| `--prepare` | `false` | Only check `ffmpeg` and download missing models (plus the diarization environment with `--diarize`), then exit; no media file needed |
+| `--vad-model <PATH>` | `<cache>/whisper-cpp/ggml-silero-v6.2.0.bin` | Silero VAD model used to drop words Whisper invents outside speech (the default downloads on first use, and is skipped with a note if it cannot be downloaded) |
 | `--vad-threshold <F>` | `0.35` | Silero VAD speech probability threshold (lower keeps quieter speech) |
 | `--no-vad` | `false` | Keep every Whisper word, even outside detected speech (disables VAD and RTTM speech gating) |
 | `--speaker-labels` | `false` | Prefix RTTM turns with `[S1] `, `[S2] `, ... instead of `- ` dashes (best for interviews/debugging; default `- ` dashes + separate cues recommended for movies) |

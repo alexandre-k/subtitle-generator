@@ -10,7 +10,9 @@
 //!   subs-rs movie.mkv --to ja                 -> movie.srt + movie.ja.srt (via llama-swap)
 //!   subs-rs movie.srt --to ja --llm-model plamo3-8b
 
+mod deps;
 mod gpu;
+mod models;
 mod translate;
 
 use clap::Parser;
@@ -97,8 +99,10 @@ fn print_timing_summary(steps: &[TimedStep], total: f64) {
 )]
 struct Args {
     /// Video, audio, or existing .srt file (with --to, skips Whisper)
-    media: PathBuf,
-    /// Whisper model file (ggml .bin)
+    #[arg(required_unless_present = "prepare")]
+    media: Option<PathBuf>,
+    /// Whisper model file (ggml .bin); downloaded on first use if missing and named like a
+    /// whisper.cpp model (ggml-*.bin)
     #[arg(short, long, default_value_t = default_model())]
     model: String,
     /// Spoken language code (ja, en, es, th, ...); default: detect
@@ -180,7 +184,7 @@ struct Args {
     #[arg(long)]
     diarize_rttm: Option<PathBuf>,
     /// Silero VAD model (ggml) used to drop words Whisper invents where nobody speaks
-    /// (default: ~/.cache/whisper-cpp/ggml-silero-v6.2.0.bin; skipped with a note if missing)
+    /// (default: <OS cache dir>/whisper-cpp/ggml-silero-v6.2.0.bin; downloaded on first use)
     #[arg(long)]
     vad_model: Option<String>,
     /// Silero VAD speech probability threshold (lower keeps quieter speech)
@@ -189,6 +193,20 @@ struct Args {
     /// Keep every Whisper word, even outside detected speech (disables VAD and RTTM speech gating)
     #[arg(long)]
     no_vad: bool,
+    /// Run speaker diarization first (scripts/diarize_rttm.sh, setting up its Python environment
+    /// on first use) and use the resulting <media>.rttm
+    #[arg(long, conflicts_with = "diarize_rttm")]
+    diarize: bool,
+    /// Diarization backend for --diarize: nemotron, diarizen, sherpa-onnx, or pyannote
+    #[arg(long, default_value = "nemotron", value_name = "NAME")]
+    diarize_backend: String,
+    /// Never download models or set up Python environments; fail fast if something is missing
+    #[arg(long, visible_alias = "no-auto-download")]
+    offline: bool,
+    /// Only check ffmpeg and download missing models (plus the diarization environment with
+    /// --diarize), then exit; no media file needed
+    #[arg(long)]
+    prepare: bool,
     /// Prefix RTTM speaker turns with compact normalized tags (`[S1] `, `[S2] `, ...) instead of `- ` dashes. Note: acoustic voice clusters can drift across long films (whispering, shouting, phone calls); default `- ` dashes + separate cues is recommended for movies while --speaker-labels fits interviews or debugging
     #[arg(long)]
     speaker_labels: bool,
@@ -221,13 +239,150 @@ fn resolve_threads(explicit: Option<usize>, gpu: bool, avail: usize) -> i32 {
 }
 
 fn default_model() -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
-    format!("{home}/.cache/whisper-cpp/ggml-large-v3-turbo-q5_0.bin")
+    models::default_model_path(models::WHISPER_MODEL)
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn default_vad_model() -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
-    format!("{home}/.cache/whisper-cpp/ggml-silero-v6.2.0.bin")
+    models::default_model_path(models::VAD_MODEL)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Check ffmpeg before decoding: missing is an error with install steps for this OS; a build
+/// without the `eac3` decoder only warns, since only Dolby Digital Plus tracks need it.
+fn require_ffmpeg() -> Result<(), String> {
+    let platform = deps::detect_platform();
+    match deps::check_ffmpeg() {
+        deps::FfmpegStatus::Ok => Ok(()),
+        deps::FfmpegStatus::NoEac3 => {
+            eprintln!(
+                "subs-rs: warning: {}",
+                deps::ffmpeg_install_hint(platform, true)
+            );
+            Ok(())
+        }
+        deps::FfmpegStatus::Missing => Err(deps::ffmpeg_install_hint(platform, false)),
+    }
+}
+
+/// Find `scripts/diarize_rttm.sh`: `$SUBS_RS_DIARIZE_SCRIPT`, then next to the executable (up to
+/// three folders up, which covers `target/release/subs-rs`), then the current folder.
+fn find_diarize_script() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("SUBS_RS_DIARIZE_SCRIPT").filter(|p| !p.is_empty()) {
+        return Some(PathBuf::from(p));
+    }
+    let rel = Path::new("scripts").join("diarize_rttm.sh");
+    if let Ok(exe) = std::env::current_exe() {
+        for dir in exe.ancestors().skip(1).take(4) {
+            let cand = dir.join(&rel);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    std::env::current_dir()
+        .ok()
+        .map(|d| d.join(&rel))
+        .filter(|p| p.is_file())
+}
+
+/// Arguments for `diarize_rttm.sh`, mirroring the job's audio track and time range.
+fn diarize_script_args(a: &Args, media: &Path, out: &Path) -> Vec<String> {
+    let mut args = vec![
+        media.to_string_lossy().into_owned(),
+        "-o".into(),
+        out.to_string_lossy().into_owned(),
+        "--backend".into(),
+        a.diarize_backend.clone(),
+        "--llm-url".into(),
+        a.llm_url.clone(),
+    ];
+    if let Some(idx) = a.audio_stream {
+        args.extend(["--audio-stream".into(), idx.to_string()]);
+    }
+    for (flag, val) in [
+        ("--start", &a.start),
+        ("--duration", &a.duration),
+        ("--end", &a.end),
+    ] {
+        if let Some(v) = val {
+            args.extend([flag.into(), v.clone()]);
+        }
+    }
+    if a.no_unload_llm {
+        args.push("--no-unload-llm".into());
+    }
+    if a.cpu {
+        args.extend(["--device".into(), "cpu".into()]);
+    }
+    if a.offline {
+        args.push("--no-setup".into());
+    }
+    args
+}
+
+/// Run `bash diarize_rttm.sh ARGS` with its output shown live (it sets up the Python
+/// environment first when needed).
+fn run_diarize_script(args: &[String]) -> Result<(), String> {
+    let script = find_diarize_script().ok_or_else(|| {
+        "could not find scripts/diarize_rttm.sh (set SUBS_RS_DIARIZE_SCRIPT to its path)"
+            .to_string()
+    })?;
+    let status = Command::new("bash")
+        .arg(&script)
+        .args(args)
+        .stdin(Stdio::null())
+        .status()
+        .map_err(|e| {
+            format!(
+                "could not run bash {} ({e}); diarization needs bash (on Windows: Git Bash or WSL)",
+                script.display()
+            )
+        })?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("diarization failed ({status})"))
+    }
+}
+
+/// `--prepare`: check ffmpeg, fetch missing models, and set up diarization with `--diarize`.
+fn prepare(a: &Args) -> Result<(), String> {
+    require_ffmpeg()?;
+    models::ensure_model(Path::new(&a.model), a.offline)?;
+    if !a.no_vad {
+        let vad = a.vad_model.clone().unwrap_or_else(default_vad_model);
+        match models::ensure_model(Path::new(&vad), a.offline) {
+            Ok(_) => {}
+            // Only a VAD model the user asked for is required; the default one is optional.
+            Err(e) if a.vad_model.is_some() => return Err(e),
+            Err(e) => eprintln!("Note: {e}; transcription will run without VAD speech gating"),
+        }
+    }
+    eprintln!(
+        "Models ready in {}",
+        Path::new(&a.model)
+            .parent()
+            .unwrap_or(Path::new("."))
+            .display()
+    );
+    if a.diarize {
+        let mut args = vec![
+            "--setup-only".to_string(),
+            "--backend".into(),
+            a.diarize_backend.clone(),
+        ];
+        if a.cpu {
+            args.extend(["--device".into(), "cpu".into()]);
+        }
+        if a.offline {
+            args.push("--no-setup".into());
+        }
+        run_diarize_script(&args)?;
+    }
+    Ok(())
 }
 
 fn resolve_source_max_chars(
@@ -2485,7 +2640,12 @@ fn main() {
     let main_t0 = Instant::now();
     let launch_overhead = read_launch_overhead();
     let a = Args::parse();
-    if let Err(e) = run(&a, launch_overhead, main_t0) {
+    let result = if a.prepare {
+        prepare(&a)
+    } else {
+        run(&a, launch_overhead, main_t0)
+    };
+    if let Err(e) = result {
         let total = launch_overhead.unwrap_or(0.0) + main_t0.elapsed().as_secs_f64();
         eprintln!("subs-rs: {e} (after {})", fmt_dur(total));
         std::process::exit(1);
@@ -2548,11 +2708,11 @@ fn default_output_path(
 }
 
 fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), String> {
-    if !a.media.is_file() {
-        return Err(format!("not found: {}", a.media.display()));
+    let media = a.media.as_deref().ok_or("missing <MEDIA> argument")?;
+    if !media.is_file() {
+        return Err(format!("not found: {}", media.display()));
     }
-    let is_srt_input = a
-        .media
+    let is_srt_input = media
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("srt"));
     let target = a.to.as_deref().map(translate::parse_lang);
@@ -2576,30 +2736,48 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
 
     let range = resolve_time_range(a.start.as_deref(), a.duration.as_deref(), a.end.as_deref())?;
 
-    // Validate external RTTM diarization file early before spending time decoding audio or loading Whisper.
-    let diar_segs: Option<Vec<(f64, f64, String)>> = if let Some(ref rttm_path) = a.diarize_rttm {
-        let content = std::fs::read_to_string(rttm_path).map_err(|e| {
-            format!(
-                "could not read diarization RTTM {}: {e}",
-                rttm_path.display()
-            )
-        })?;
-        let segs = parse_rttm(&content);
-        if segs.is_empty() {
-            return Err(format!(
-                "diarization RTTM {} contained no valid SPEAKER segments",
-                rttm_path.display()
-            ));
+    // --diarize: produce <media>.rttm first (bootstrapping the Python environment on first use).
+    let auto_rttm: Option<PathBuf> = if a.diarize {
+        if is_srt_input {
+            return Err("--diarize needs a video or audio file, not an .srt".into());
         }
+        let rttm = media.with_extension("rttm");
         eprintln!(
-            "Loaded {} speaker segments from {}",
-            segs.len(),
-            rttm_path.display()
+            "Diarizing speakers ({}) -> {} ...",
+            a.diarize_backend,
+            rttm.display()
         );
-        Some(segs)
+        run_diarize_script(&diarize_script_args(a, media, &rttm))?;
+        Some(rttm)
     } else {
         None
     };
+
+    // Validate external RTTM diarization file early before spending time decoding audio or loading Whisper.
+    let diar_segs: Option<Vec<(f64, f64, String)>> =
+        if let Some(rttm_path) = a.diarize_rttm.as_ref().or(auto_rttm.as_ref()) {
+            let content = std::fs::read_to_string(rttm_path).map_err(|e| {
+                format!(
+                    "could not read diarization RTTM {}: {e}",
+                    rttm_path.display()
+                )
+            })?;
+            let segs = parse_rttm(&content);
+            if segs.is_empty() {
+                return Err(format!(
+                    "diarization RTTM {} contained no valid SPEAKER segments",
+                    rttm_path.display()
+                ));
+            }
+            eprintln!(
+                "Loaded {} speaker segments from {}",
+                segs.len(),
+                rttm_path.display()
+            );
+            Some(segs)
+        } else {
+            None
+        };
 
     let mut steps: Vec<TimedStep> = Vec::new();
     if let Some(secs) = launch_overhead.filter(|&s| s >= 0.05) {
@@ -2612,9 +2790,9 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
 
     let (mut cues, detected_lang, timing_summary) = if is_srt_input {
         let t_read = Instant::now();
-        eprintln!("Reading subtitles from {} ...", a.media.display());
-        let raw = std::fs::read_to_string(&a.media)
-            .map_err(|e| format!("could not read {}: {e}", a.media.display()))?;
+        eprintln!("Reading subtitles from {} ...", media.display());
+        let raw = std::fs::read_to_string(media)
+            .map_err(|e| format!("could not read {}: {e}", media.display()))?;
         let parsed = translate::parse_srt(&raw)?;
         let total_cues = parsed.len();
         let cues = filter_cues_by_range(parsed, range);
@@ -2644,11 +2822,23 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
         };
         (cues, src, None)
     } else {
-        if !Path::new(&a.model).is_file() {
-            return Err(format!(
-                "model not found: {} (download it with the setup script, or pass --model)",
-                a.model
-            ));
+        require_ffmpeg()?;
+        let t_fetch = Instant::now();
+        let mut fetched = models::ensure_model(Path::new(&a.model), a.offline)?;
+        if !a.no_vad {
+            let vad_path = a.vad_model.clone().unwrap_or_else(default_vad_model);
+            match models::ensure_model(Path::new(&vad_path), a.offline) {
+                Ok(got) => fetched |= got,
+                Err(e) if a.vad_model.is_some() => return Err(e),
+                Err(e) => eprintln!("  Note: running without VAD speech gating: {e}"),
+            }
+        }
+        if fetched {
+            steps.push(TimedStep {
+                name: "Model download",
+                secs: t_fetch.elapsed().as_secs_f64(),
+                detail: "first run".into(),
+            });
         }
         let gpu = cfg!(any(feature = "cuda", feature = "vulkan", feature = "metal")) && !a.cpu;
         let device_label = if gpu {
@@ -2674,7 +2864,7 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
         } else {
             eprintln!("Reading audio with ffmpeg ...");
         }
-        let audio = load_audio(&a.media, a.audio_stream, a.normalize_audio, range)?;
+        let audio = load_audio(media, a.audio_stream, a.normalize_audio, range)?;
         if debug_wav_enabled() {
             let _ = write_wav_mono(Path::new("debug_pass1.wav"), &audio, SAMPLE_RATE as u32);
         }
@@ -2724,10 +2914,7 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             } else if explicit {
                 return Err(format!("VAD model not found: {vad_path}"));
             } else {
-                eprintln!(
-                    "  Note: no VAD model at {vad_path}; run ./setup.sh to download it (fewer invented words)"
-                );
-                None
+                None // already reported above (--offline or download failed)
             }
         };
 
@@ -2967,12 +3154,12 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
     };
 
     let out = a.out.clone().unwrap_or_else(|| {
-        default_output_path(&a.media, a.translate, target.as_ref().map(|(c, _)| *c))
+        default_output_path(media, a.translate, target.as_ref().map(|(c, _)| *c))
     });
 
     if let Some((tgt_code, tgt_name)) = target {
         if !is_srt_input {
-            let src_out = default_output_path(&a.media, a.translate, None);
+            let src_out = default_output_path(media, a.translate, None);
             if src_out != out {
                 let t_src = Instant::now();
                 std::fs::write(&src_out, format_srt(&cues))
@@ -3049,6 +3236,52 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepare_needs_no_media_and_offline_has_alias() {
+        let a = Args::try_parse_from(["subs-rs", "--prepare", "--no-auto-download"]).unwrap();
+        assert!(a.prepare && a.offline && a.media.is_none());
+        assert!(Args::try_parse_from(["subs-rs"]).is_err());
+        assert!(Args::try_parse_from([
+            "subs-rs",
+            "f.mp4",
+            "--diarize",
+            "--diarize-rttm",
+            "f.rttm"
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn diarize_script_args_pass_range_backend_and_offline() {
+        let a = Args::try_parse_from([
+            "subs-rs",
+            "f.mp4",
+            "--diarize",
+            "--diarize-backend",
+            "diarizen",
+            "--audio-stream",
+            "1",
+            "--start",
+            "00:01:00",
+            "--cpu",
+            "--offline",
+        ])
+        .unwrap();
+        let args = diarize_script_args(&a, Path::new("f.mp4"), Path::new("f.rttm"));
+        let at = |flag: &str| {
+            args.iter()
+                .position(|x| x == flag)
+                .map(|i| args[i + 1].clone())
+        };
+        assert_eq!(args[0], "f.mp4");
+        assert_eq!(at("-o").as_deref(), Some("f.rttm"));
+        assert_eq!(at("--backend").as_deref(), Some("diarizen"));
+        assert_eq!(at("--audio-stream").as_deref(), Some("1"));
+        assert_eq!(at("--start").as_deref(), Some("00:01:00"));
+        assert_eq!(at("--device").as_deref(), Some("cpu"));
+        assert!(args.contains(&"--no-setup".to_string()));
+    }
 
     #[test]
     fn english_words_and_lines() {

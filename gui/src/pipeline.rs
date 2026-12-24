@@ -396,6 +396,36 @@ pub fn build_diarize_args(req: &PipelineRequest, out_rttm: &Path) -> Vec<String>
     args
 }
 
+/// Arguments for `diarize_rttm.sh --setup-only`: install the request's backend if it is missing.
+pub fn build_diarize_setup_args(req: &PipelineRequest) -> Vec<String> {
+    let mut args = vec![
+        "--setup-only".to_string(),
+        "--backend".into(),
+        req.diarize_backend.clone(),
+    ];
+    if req.diarize_device.eq_ignore_ascii_case("cpu") {
+        args.extend(["--device".into(), "cpu".into()]);
+    }
+    args
+}
+
+/// Add a status line of the GUI's own to the job log and push it to the browser.
+async fn push_status_line(
+    state_arc: &Arc<Mutex<PipelineState>>,
+    events_tx: &broadcast::Sender<ServerEvent>,
+    line: &str,
+) {
+    let snapshot = {
+        let mut st = state_arc.lock().await;
+        parse_cli_line(&mut st, line);
+        st.clone()
+    };
+    let _ = events_tx.send(ServerEvent::PipelineLog {
+        line: line.to_string(),
+    });
+    let _ = events_tx.send(ServerEvent::PipelineState { state: snapshot });
+}
+
 pub fn build_subs_rs_args(req: &PipelineRequest, rttm_path: Option<&Path>) -> Vec<String> {
     let srt_input = is_srt_path(&req.media_path);
     let mut args = vec![req.media_path.clone()];
@@ -554,6 +584,13 @@ fn set_step(state: &mut PipelineState, id: &str, status: StepStatus, detail: imp
     }
 }
 
+/// Percent of a `Download  45%  (... MB)` progress line from `subs-rs --prepare`.
+fn extract_download_pct(line: &str) -> Option<u32> {
+    let rest = line.trim().strip_prefix("Download ")?;
+    let idx = rest.find('%')?;
+    rest[..idx].trim().parse::<u32>().ok()
+}
+
 fn extract_leading_pct(line: &str) -> Option<f64> {
     let trimmed = line.trim();
     let idx = trimmed.find('%')?;
@@ -597,6 +634,30 @@ pub fn parse_cli_line(state: &mut PipelineState, line: &str) {
     }
 
     // Store normal lines, overwriting trailing progress lines so logs stay compact.
+    let is_download_tick = trimmed.starts_with("Download ");
+    if is_download_tick {
+        if let Some(last) = state.logs.last_mut().filter(|l| l.starts_with("Download ")) {
+            *last = trimmed.to_string();
+        } else {
+            state.logs.push(trimmed.to_string());
+        }
+        let detail = extract_download_pct(trimmed)
+            .map(|p| format!("model download {p}%"))
+            .unwrap_or_else(|| "model download".into());
+        set_step(state, "audio_decode", StepStatus::Active, detail);
+        state.vram_handoff = "First run: downloading models".into();
+        return;
+    }
+    if trimmed.starts_with("Downloading ") {
+        set_step(state, "audio_decode", StepStatus::Active, "model download");
+        state.vram_handoff = "First run: downloading models".into();
+    } else if trimmed.starts_with("==> Setting up the ") {
+        set_step(state, "diarize", StepStatus::Active, "first-run setup");
+        state.vram_handoff = "First run: installing diarization".into();
+    } else if trimmed.starts_with("Models ready") {
+        set_step(state, "audio_decode", StepStatus::Pending, "");
+    }
+
     let is_progress_tick = (trimmed.ends_with(')') && trimmed.contains('%') && trimmed.len() < 32)
         || (trimmed.starts_with("Translated ") && !trimmed.contains(" in "))
         || (trimmed.starts_with("Shortened ") && !trimmed.contains(" in "));
@@ -777,6 +838,17 @@ pub struct PipelineManager {
     state: Arc<Mutex<PipelineState>>,
     cancel_tx: Arc<Mutex<Option<watch::Sender<bool>>>>,
     events_tx: broadcast::Sender<ServerEvent>,
+    setup: Arc<Mutex<SetupState>>,
+}
+
+/// What the one-time first-run setup has already made ready in this GUI session. Held behind a
+/// mutex so two jobs never download the same model or install the same Python venv at once.
+#[derive(Debug, Default)]
+pub struct SetupState {
+    /// Whisper model paths whose files (and the VAD model) are confirmed present.
+    models_ready: Vec<String>,
+    /// Diarization backends whose Python environment is confirmed installed.
+    diarize_ready: Vec<String>,
 }
 
 impl PipelineManager {
@@ -785,6 +857,7 @@ impl PipelineManager {
             state: Arc::new(Mutex::new(PipelineState::default())),
             cancel_tx: Arc::new(Mutex::new(None)),
             events_tx,
+            setup: Arc::new(Mutex::new(SetupState::default())),
         }
     }
 
@@ -881,6 +954,7 @@ impl PipelineManager {
 
         let state_arc = Arc::clone(&self.state);
         let cancel_arc = Arc::clone(&self.cancel_tx);
+        let setup_arc = Arc::clone(&self.setup);
         let events_tx = self.events_tx.clone();
 
         tokio::spawn(async move {
@@ -890,8 +964,63 @@ impl PipelineManager {
             let mut run_error: Option<String> = None;
             let mut cancelled = false;
 
+            // First-run setup, at most once per model/backend and never twice at the same time:
+            // download missing Whisper/VAD models (`subs-rs --prepare`) and install the
+            // diarization backend's Python environment (`diarize_rttm.sh --setup-only`), streaming
+            // their progress into the job log. The server keeps serving requests meanwhile.
+            {
+                let mut setup = setup_arc.lock().await;
+                let model_path = resolve_whisper_model_path(&req.whisper_model);
+                if !srt_input && !setup.models_ready.contains(&model_path) {
+                    push_status_line(
+                        &state_arc,
+                        &events_tx,
+                        "Checking ffmpeg and the Whisper/VAD models (missing ones download once) ...",
+                    )
+                    .await;
+                    let mut cmd = Command::new(&subs_bin);
+                    cmd.args(["--prepare", "--model", model_path.as_str()])
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped());
+                    match run_streaming_command(cmd, t0, &state_arc, &events_tx, &mut cancel_rx)
+                        .await
+                    {
+                        CommandOutcome::Success => setup.models_ready.push(model_path),
+                        CommandOutcome::Cancelled => cancelled = true,
+                        CommandOutcome::Failed(msg) => {
+                            run_error = Some(format!("Model setup failed: {msg}"));
+                            let mut st = state_arc.lock().await;
+                            set_step(&mut st, "audio_decode", StepStatus::Error, "model setup");
+                        }
+                    }
+                }
+                let backend = req.diarize_backend.trim().to_string();
+                if run_diarize
+                    && !cancelled
+                    && run_error.is_none()
+                    && !setup.diarize_ready.contains(&backend)
+                {
+                    let mut cmd = Command::new("bash");
+                    cmd.arg(&diarize_script)
+                        .args(build_diarize_setup_args(&req))
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::piped());
+                    match run_streaming_command(cmd, t0, &state_arc, &events_tx, &mut cancel_rx)
+                        .await
+                    {
+                        CommandOutcome::Success => setup.diarize_ready.push(backend),
+                        CommandOutcome::Cancelled => cancelled = true,
+                        CommandOutcome::Failed(msg) => {
+                            run_error = Some(format!("Diarization setup failed: {msg}"));
+                            let mut st = state_arc.lock().await;
+                            set_step(&mut st, "diarize", StepStatus::Error, "setup failed");
+                        }
+                    }
+                }
+            }
+
             // Optional Step 0: Run scripts/diarize_rttm.sh when enabled and no RTTM is attached.
-            if run_diarize {
+            if run_diarize && !cancelled && run_error.is_none() {
                 let media_p = Path::new(&req.media_path);
                 let out_rttm = media_p.with_extension("rttm");
                 let diar_args = build_diarize_args(&req, &out_rttm);
@@ -1218,6 +1347,48 @@ mod tests {
         let (src, out) = expected_output_paths(&req);
         assert_eq!(src.unwrap(), PathBuf::from("/movies/film.fr.srt"));
         assert_eq!(out, PathBuf::from("/movies/film.ja.srt"));
+    }
+
+    #[test]
+    fn first_run_download_and_setup_lines_update_steps_compactly() {
+        let mut st = PipelineState::default();
+        parse_cli_line(
+            &mut st,
+            "Downloading ggml-large-v3-turbo-q5_0.bin (574 MB) from https://x ...",
+        );
+        parse_cli_line(&mut st, "  Download   5%  (28.7 MB / 574.0 MB)");
+        parse_cli_line(&mut st, "  Download  10%  (57.4 MB / 574.0 MB)");
+        assert_eq!(
+            st.logs.len(),
+            2,
+            "progress lines replace each other: {:?}",
+            st.logs
+        );
+        let step = st.steps.iter().find(|s| s.id == "audio_decode").unwrap();
+        assert_eq!(step.status, StepStatus::Active);
+        assert_eq!(step.detail, "model download 10%");
+        // Not mistaken for Whisper's own `NN%` transcription progress.
+        let w = st.steps.iter().find(|s| s.id == "whisper_pass1").unwrap();
+        assert_eq!(w.status, StepStatus::Pending);
+
+        parse_cli_line(
+            &mut st,
+            "==> Setting up the nemotron diarization environment (one-time ...)",
+        );
+        let d = st.steps.iter().find(|s| s.id == "diarize").unwrap();
+        assert_eq!(d.status, StepStatus::Active);
+    }
+
+    #[test]
+    fn diarize_setup_args_name_backend_and_cpu() {
+        let mut req: PipelineRequest =
+            serde_json::from_str(r#"{"media_path":"/m/film.mp4"}"#).unwrap();
+        assert_eq!(
+            build_diarize_setup_args(&req),
+            ["--setup-only", "--backend", "nemotron"]
+        );
+        req.diarize_device = "cpu".into();
+        assert!(build_diarize_setup_args(&req).ends_with(&["--device".into(), "cpu".into()]));
     }
 
     #[test]
