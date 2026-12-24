@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# setup.sh: build subs-rs with CUDA, inside a container that has NVIDIA's CUDA compiler. Run from this folder.
-#   ./setup.sh            build (first time ~5 GB container + ~10 min compile) and download the Whisper model
+# setup.sh: build subs-rs (with CUDA) and subs-rs-gui inside a container that has NVIDIA's CUDA
+# compiler, and install launchers for both in ~/.local/bin. Run from this folder.
+#   ./setup.sh            build (first time ~5 GB container + ~10 min compile)
 #   ./setup.sh --rebuild  rebuild after changing the code
-# Afterwards:  subs-rs movie.mkv   (a small launcher is put in ~/.local/bin)
+# Afterwards:  subs-rs movie.mkv   or   subs-rs-gui
+# Models, ffmpeg, uv and the diarization Python environments are not installed here: subs-rs
+# fetches whatever is missing on first use (`subs-rs --prepare [--diarize]` does it ahead of time).
 set -euo pipefail
 
 BOX="cuda-dev"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-MODEL_DIR="$HOME/.cache/whisper-cpp"
-MODEL="ggml-large-v3-turbo-q5_0.bin"     # ~550 MB, fits the 4 GB GPU with room to spare
-MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$MODEL"
 TAGS=(13.0.2-devel-ubuntu24.04 13.0.1-devel-ubuntu24.04 13.0.0-devel-ubuntu24.04 12.9.1-devel-ubuntu24.04 12.8.1-devel-ubuntu24.04)
 export PATH="$HOME/.local/bin:$PATH"
 
@@ -85,17 +85,10 @@ distrobox enter "$BOX" -- bash -lc "
   export CARGO_BUILD_RUSTC_WRAPPER="" RUSTC_WRAPPER="" RUSTFLAGS="" CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=cc
   [ \"${1:-}\" = --rebuild ] && cargo clean -p whisper-rs-sys || true
   cargo build --release --features cuda
+  cargo build --release --manifest-path gui/Cargo.toml
+  cargo build --release --manifest-path gui/Cargo.toml --features geek --target-dir gui/target-geek
 "
 rec_time "CUDA Cargo build" $(( SECONDS - t0 ))
-
-if [[ ! -s "$MODEL_DIR/$MODEL" ]]; then
-  t0=$SECONDS
-  say "Downloading the Whisper model ($MODEL, ~550 MB)"
-  mkdir -p "$MODEL_DIR"
-  curl -fL --retry 3 -C - --progress-bar -o "$MODEL_DIR/$MODEL.part" "$MODEL_URL"
-  mv "$MODEL_DIR/$MODEL.part" "$MODEL_DIR/$MODEL"
-  rec_time "Whisper model download" $(( SECONDS - t0 ))
-fi
 
 mkdir -p "$HOME/.local/bin"
 cat > "$HOME/.local/bin/subs-rs" <<EOF
@@ -125,21 +118,21 @@ exec "\${DISTROBOX:-distrobox}" enter $BOX -- '$HERE/target/release/subs-rs' "\$
 EOF
 chmod +x "$HOME/.local/bin/subs-rs"
 
-# Warn if host ffmpeg lacks eac3 (Dolby Digital Plus), which diarize_rttm.sh uses outside the container.
-if ! command -v ffmpeg >/dev/null 2>&1; then
-  warn "Host ffmpeg not found (needed by scripts/diarize_rttm.sh for speaker diarization)."
-elif ! ffmpeg -decoders 2>/dev/null | grep -qw eac3; then
-  warn "Host ffmpeg lacks the 'eac3' decoder (common with Fedora's ffmpeg-free)."
-  if [[ -e /run/ostree-booted ]]; then
-    warn "  To decode Dolby Digital Plus audio for diarization on Fedora Atomic:"
-    warn "    rpm-ostree install libavcodec-freeworld && systemctl reboot"
-  else
-    warn "  On Fedora, enable RPM Fusion Free and install libavcodec-freeworld:"
-    warn "    sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-\$(rpm -E %fedora).noarch.rpm"
-    warn "    sudo dnf install libavcodec-freeworld"
-  fi
-  warn "  (Also run the dnf commands inside any toolbox where you run the GUI or diarize_rttm.sh.)"
-fi
+# The GUI needs no CUDA: it runs on the host and calls the subs-rs launcher above.
+# subs-rs-gui is the standard UI, subs-rs-gui-geek the full-featured one.
+install_gui_launcher() { # name, binary
+  cat > "$HOME/.local/bin/$1" <<EOF
+#!/usr/bin/env bash
+# launcher: runs $1 from '$HERE' (it finds subs-rs in ~/.local/bin)
+cd '$HERE' && exec '$2' "\$@"
+EOF
+  chmod +x "$HOME/.local/bin/$1"
+}
+install_gui_launcher subs-rs-gui "$HERE/gui/target/release/subs-rs-gui"
+install_gui_launcher subs-rs-gui-geek "$HERE/gui/target-geek/release/subs-rs-gui"
+
+# No ffmpeg check here: subs-rs uses the system ffmpeg when it has the eac3 decoder and otherwise
+# downloads a static build with full codecs on first use (unless --offline).
 
 t0=$SECONDS
 say "Checking that the CUDA build sees the GPU"
@@ -149,4 +142,5 @@ rec_time "GPU check" $(( SECONDS - t0 ))
 say "Timing:"
 for line in "${TIMINGS[@]}"; do printf '%s\n' "$line"; done
 printf '  %-24s: %s\n' "Total" "$(fmt_s $(( SECONDS - SETUP_START )))"
-say "Done. Try:  subs-rs ~/Videos/movie.mkv     (subs-rs --help for options)"
+say "Done. Try:  subs-rs ~/Videos/movie.mkv   or   subs-rs-gui     (subs-rs --help for options)"
+say "The first run downloads the Whisper model (~550 MB) and the VAD model; 'subs-rs --prepare' does it now."

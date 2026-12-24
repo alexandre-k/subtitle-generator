@@ -48,7 +48,8 @@ pub struct WorkspaceSubtitles {
 #[derive(Clone)]
 pub struct AppState {
     pub subs_bin: PathBuf,
-    pub diarize_script: PathBuf,
+    /// A diarization script to run with bash instead of `subs-rs --diarize-only`.
+    pub diarize_script: Option<PathBuf>,
     pub default_llm_url: String,
     pub workspace_dir: PathBuf,
     pub uploads_dir: PathBuf,
@@ -135,11 +136,11 @@ async fn api_health(State(state): State<AppState>) -> Json<serde_json::Value> {
         "ui_mode": if state.geek_mode { "geek" } else { "simple" },
         "subs_bin": state.subs_bin.to_string_lossy(),
         "subs_bin_exists": state.subs_bin.is_file(),
-        "diarize_script": state.diarize_script.to_string_lossy(),
-        "diarize_script_exists": state.diarize_script.is_file(),
+        "diarize_script": state.diarize_script.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        "diarize_script_exists": state.diarize_script.as_ref().is_none_or(|p| p.is_file()),
         "default_llm_url": state.default_llm_url,
         "workspace_dir": state.workspace_dir.to_string_lossy(),
-        "home_dir": std::env::var("HOME").unwrap_or_default(),
+        "home_dir": dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default(),
         "subtitles": *subs,
     }))
 }
@@ -729,7 +730,7 @@ mod tests {
         let (tx, _) = broadcast::channel(32);
         AppState {
             subs_bin: PathBuf::from("/usr/bin/true"),
-            diarize_script: PathBuf::from("/nonexistent/diarize_rttm.sh"),
+            diarize_script: Some(PathBuf::from("/nonexistent/diarize_rttm.sh")),
             default_llm_url: "http://127.0.0.1:9931/v1".into(),
             workspace_dir: std::env::temp_dir(),
             uploads_dir: std::env::temp_dir()

@@ -13,6 +13,7 @@ Turn any video, audio file, or existing `.srt` into properly timed, readable sub
 - [Why subs-rs?](#why-subs-rs)
 - [Screenshots (`subs-rs Studio`)](#screenshots-subs-rs-studio)
 - [Quick Start](#quick-start)
+  - [Download a Release (Linux, macOS, Windows)](#download-a-release-linux-macos-windows)
   - [Containerized CUDA Setup (Linux)](#containerized-cuda-setup-linux)
   - [Launch the Desktop GUI (`subs-rs Studio`)](#launch-the-desktop-gui-subs-rs-studio)
   - [Direct Cargo Builds](#direct-cargo-builds)
@@ -33,10 +34,11 @@ Turn any video, audio file, or existing `.srt` into properly timed, readable sub
 ## Why subs-rs?
 
 - **100% Local & Private:** Your movies, audio tracks, and transcripts never leave your machine.
-- **Built for 4 GB+ GPUs:** Automatic cross-process GPU locking (`flock`) and synchronous `llama-swap` unload/handoff keep Whisper CUDA, `pyannote.audio`, and local LLMs from colliding with OOM errors.
+- **Built for 4 GB+ GPUs:** Automatic cross-process GPU locking (`flock`) and synchronous `llama-swap` unload/handoff keep Whisper CUDA, the diarizer, and local LLMs from colliding with OOM errors.
+- **Fewer invented words:** Silero VAD + diarization speech regions drop words Whisper writes over music or silence.
 - **Two-Pass Speech Recall:** Greedy Pass 1 transcription followed by a recall-biased Pass 2 gap rescue recovers quiet or music-backed dialogue.
 - **Universal Multi-Language Support:** Script-aware cue building, number preservation (`1 000`, `1,000`), punctuation/combining-mark line breaks, and Japanese kinsoku rules work across Latin, CJK, Arabic, Thai, Indic, and more.
-- **Multilingual Speaker Diarization:** Decoupled RTTM diarization (`pyannote.audio` or `sherpa-onnx`) keeps speaker turns crisp with `- ` dialogue dashes (or `[S1]` tags for interviews).
+- **Token-free Speaker Diarization & Dialogue Cues:** Decoupled RTTM diarization with [NVIDIA Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) on a current PyTorch (default, no Hugging Face token, small enough for 4 GB VRAM), [DiariZen](https://github.com/BUTSpeechFIT/DiariZen) for casts of more than 8 speakers, or `sherpa-onnx` (CPU). Quick two-speaker exchanges become `- line one` / `- line two` dialogue cues (or `[S1]` tags for interviews).
 - **Movie-Ready LLM Translation:** Groups split sentences before translation so mid-sentence cuts aren't mistranslated, re-splits onto original timestamps, and condenses over-budget lines to target reading speed (`cps`).
 - **Optional Zero-Bloat Studio GUI:** A standalone Rust web studio (`gui/`) with live telemetry, inline cue editing, and multi-format export (`.srt`, `.ass`, `.vtt`, `.txt`).
 
@@ -63,6 +65,19 @@ Export translated, bilingual, or source-only tracks as **SubRip (`.srt`)**, **St
 
 ## Quick Start
 
+### Download a Release (Linux, macOS, Windows)
+
+Each [release](https://github.com/alexandre-k/subtitle-generator/releases) has ready-made archives with both `subs-rs` and `subs-rs-gui`:
+
+| Archive | GPU backend |
+|---|---|
+| `subs-rs-linux-x86_64.tar.gz` | Vulkan (NVIDIA, AMD, Intel; CPU without a GPU). Needs the Vulkan loader (`libvulkan1`), which desktop distributions install with the GPU driver. |
+| `subs-rs-linux-x86_64-cuda.tar.gz` | CUDA, when available. Needs the NVIDIA driver plus the CUDA 12 runtime and cuBLAS. |
+| `subs-rs-macos-arm64.tar.gz` | Metal (Apple Silicon) |
+| `subs-rs-windows-x86_64.zip` | Vulkan (`vulkan-1.dll` comes with current GPU drivers) |
+
+Unpack it and run `subs-rs movie.mkv` or `subs-rs-gui`. Nothing else has to be installed first: see [First run](#first-run-models-ffmpeg-and-diarization-download-themselves). The `Release` workflow (`.github/workflows/release.yml`) builds these archives for every `v*` tag.
+
 ### Containerized CUDA Setup (Linux)
 
 Run the setup script from the repository root on the **host** (not inside a toolbox/container) to keep your host OS clean:
@@ -75,10 +90,20 @@ Run the setup script from the repository root on the **host** (not inside a tool
 
 1. Creates a Distrobox/Podman container named `cuda-dev` from an `nvidia/cuda:*-devel-ubuntu24.04` image with `--nvidia` GPU access and build tools (`build-essential`, `cmake`, `clang`, `libclang-dev`, `pkg-config`, `curl`, `ffmpeg`, `git`).
 2. Installs Rust inside the container if missing and compiles `subs-rs` with `--release --features cuda` targeting `CMAKE_CUDA_ARCHITECTURES=86` (RTX 3050 Ti). Host `~/.cargo/config.toml` wrappers/linkers (such as `sccache` / `mold`) are overridden automatically.
-3. Downloads `ggml-large-v3-turbo-q5_0.bin` (~550 MB, fits comfortably in 4 GB VRAM) to `~/.cache/whisper-cpp/`.
-4. Installs a toolbox-safe launcher wrapper at `~/.local/bin/subs-rs` (works from both the host and inside toolboxes/containers via `flatpak-spawn --host` / `distrobox-host-exec`), warns if host `ffmpeg` lacks the `eac3` decoder, and verifies GPU visibility via `nvidia-smi -L`.
+3. Builds the GUI (`gui/target/release/subs-rs-gui`) in the same container.
+4. Installs launchers at `~/.local/bin/subs-rs-gui` and a toolbox-safe `~/.local/bin/subs-rs` (works from both the host and inside toolboxes/containers via `flatpak-spawn --host` / `distrobox-host-exec`), and verifies GPU visibility via `nvidia-smi -L`.
 
 After making code changes, rebuild with `./setup.sh` (or `./setup.sh --rebuild` to also clean `whisper-rs-sys`).
+
+### First run: models, ffmpeg and diarization download themselves
+
+Neither `setup.sh` nor a release installs anything else. The first time `subs-rs` (or a GUI job) runs, it fetches only what is missing, with progress shown in the terminal or the GUI log:
+
+- **Whisper and VAD models:** `ggml-large-v3-turbo-q5_0.bin` (~550 MB, fits comfortably in 4 GB VRAM) and `ggml-silero-v6.2.0.bin` (~1 MB), into `~/.cache/whisper-cpp` on Linux, `~/Library/Caches/whisper-cpp` on macOS, or `%LOCALAPPDATA%\whisper-cpp` on Windows (an existing `~/.cache/whisper-cpp` is still used).
+- **ffmpeg:** the `ffmpeg` on `PATH` when it has the `eac3` (Dolby Digital Plus) decoder. Otherwise, for example with no ffmpeg or with Fedora's `ffmpeg-free`, a static build with full codecs from the [`imageio-ffmpeg`](https://pypi.org/project/imageio-ffmpeg/) wheel on PyPI (~70 MB), into `<cache>/subs-rs/bin/ffmpeg` (`ffmpeg.exe` on Windows). Both Whisper and diarization use that same binary. `SUBS_RS_FFMPEG` forces a path.
+- **Diarization (`--diarize`, or diarization in the GUI):** [`uv`](https://docs.astral.sh/uv/) from `PATH` or, if missing, the official `uv` wheel from PyPI into `<cache>/subs-rs/bin/uv`. `uv` then creates the backend's venv (`~/.venvs/nemotron`, `~/.venvs/sherpa-onnx`, ...) with a private Python, so Python does not have to be installed either. DiariZen also needs `git`.
+
+Each download goes to a `.part` file, is checked (PyPI's SHA-256 for `ffmpeg` and `uv`), and is renamed into place when complete. A `<name>.lock` file lock (and `<cache>/subs-rs/diarize-setup.lock` for venvs) makes a second run or GUI job wait instead of downloading or installing the same thing twice. `subs-rs --prepare [--diarize]` does all of this ahead of time without a media file (`--prepare --diarize-only` sets up only diarization), and `--offline` (alias `--no-auto-download`, or `SUBS_RS_OFFLINE=1`) never downloads: it fails fast with install steps for your OS (`rpm-ostree`, `dnf`, `apt`, `brew`, `winget`).
 
 ### Launch the Desktop GUI (`subs-rs Studio`)
 
@@ -95,7 +120,7 @@ CARGO_BUILD_RUSTC_WRAPPER="" RUSTC_WRAPPER="" RUSTFLAGS="" CARGO_TARGET_X86_64_U
 ./gui/target/release/subs-rs-gui
 ```
 
-By default, `subs-rs-gui` launches the simplified **SubMaker** UI (`design/simple_studio`). Pass `--geek` at runtime — or build with `--features geek` — to launch the original full-featured **subs-rs Studio** UI (and `--simple` to override a `--features geek` build default). It serves at `http://127.0.0.1:8765` and opens your browser automatically; pass `--no-open`, `--host`, `--port`, `--subs-bin`, `--diarize-script`, or `--llm-url` to customize (`./gui/target/release/subs-rs-gui --help`).
+By default, `subs-rs-gui` launches the simplified **SubMaker** UI (`design/simple_studio`). Pass `--geek` at runtime — or build with `--features geek` — to launch the original full-featured **subs-rs Studio** UI (and `--simple` to override a `--features geek` build default). It serves at `http://127.0.0.1:8765` and opens your browser automatically; pass `--no-open`, `--host`, `--port`, `--subs-bin`, `--diarize-script`, or `--llm-url` to customize (`./gui/target/release/subs-rs-gui --help`). It uses the `subs-rs` next to it (as in a release archive), else `~/.local/bin/subs-rs`, `target/release/subs-rs` or `subs-rs` on `PATH`, and diarizes with `subs-rs --diarize-only`, so it needs no Bash; `--diarize-script` runs a script with bash instead.
 
 ### Direct Cargo Builds
 
@@ -122,15 +147,12 @@ cargo build --release --features metal
 mkdir -p ~/.local/bin
 cp target/release/subs-rs ~/.local/bin/subs-rs
 
-# 3. Download the Whisper model (~550 MB)
-mkdir -p ~/.cache/whisper-cpp
-curl -fL --retry 3 -C - --progress-bar \
-  -o ~/.cache/whisper-cpp/ggml-large-v3-turbo-q5_0.bin \
-  https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
+# 3. Optional: download the Whisper and VAD models now (otherwise the first run does it)
+subs-rs --prepare
 ```
 
 - **Translation (`--to`):** Run `llama-server` / `llama-swap` natively with Metal (unified memory lets larger models like `plamo3-8b` or `hy-mt2-7b` stay on GPU).
-- **Diarization:** `scripts/diarize_rttm.sh` automatically selects Apple Silicon MPS (`auto` or `--device mps`) when available.
+- **Diarization:** the default Nemotron backend uses Apple Silicon MPS (`auto` or `--device mps`); `--backend sherpa-onnx` is a lighter CPU alternative.
 
 ---
 
@@ -199,8 +221,22 @@ subs-rs movie.srt --start 25:00 --duration 10m --to ja
 | `--cps <RATE>` | `6.0` CJK / `15.0` other | Override target translation reading speed in characters per second |
 | `--cue-gap <SECS>` | `0.45` | Pause threshold to start a new subtitle cue |
 | `--turn-gap <SECS>` | `0.25` | Pause threshold to flush on a sentence end or speaker change |
-| `--no-speaker-dashes` | `false` | Flush rapid speaker turns into separate cues instead of `- ` two-speaker cues |
+| `--no-speaker-dashes` | `false` | Keep each speaker in their own cue instead of `- ` two-speaker dialogue cues (merged when both lines are complete, fit one line each, and are `<= 1.2s` apart) |
 | `--diarize-rttm <PATH>` | *(none)* | External RTTM speaker diarization file (multilingual: en, fr, ja, hi, es, zh, ...) |
+| `--diarize` | `false` | Diarize first (setting up the backend's Python environment on first use) and use the resulting `<media>.rttm` |
+| `--diarize-only` | `false` | Only diarize: write the RTTM (to `--out`, default `<media>.rttm`) and exit; with `--prepare`, only set up diarization |
+| `--diarize-device <MODE>` | `auto` | Diarization device: `auto`, `cuda`, `mps`, or `cpu` (`--cpu` also selects `cpu`) |
+| `--diarize-model <REPO\|DIR>` | backend default | Model for `nemotron` or `diarizen` |
+| `--min-speakers <N>`, `--max-speakers <N>` | *(none)* | Speaker-count hints (diarizen/pyannote; equal values fix the count for sherpa-onnx) |
+| `--diarize-batch-size <N>` | `8` | DiariZen batch size |
+| `--cluster-threshold <F>` | `0.5` | sherpa-onnx clustering threshold (lower = more speakers) |
+| `--torch-index <URL>` | from `nvidia-smi` | PyTorch wheel index for the diarization setup (or `pypi`) |
+| `--diarize-backend <NAME>` | `nemotron` | Backend for `--diarize`: `nemotron`, `diarizen`, `sherpa-onnx`, or `pyannote` |
+| `--offline`, `--no-auto-download` | `false` | Never download models, `ffmpeg`, `uv` or Python environments; fail fast if something is missing (also `SUBS_RS_OFFLINE=1`) |
+| `--prepare` | `false` | Only check `ffmpeg` and download missing models (plus the diarization environment with `--diarize`), then exit; no media file needed |
+| `--vad-model <PATH>` | `<cache>/whisper-cpp/ggml-silero-v6.2.0.bin` | Silero VAD model used to drop words Whisper invents outside speech (the default downloads on first use, and is skipped with a note if it cannot be downloaded) |
+| `--vad-threshold <F>` | `0.35` | Silero VAD speech probability threshold (lower keeps quieter speech) |
+| `--no-vad` | `false` | Keep every Whisper word, even outside detected speech (disables VAD and RTTM speech gating) |
 | `--speaker-labels` | `false` | Prefix RTTM turns with `[S1] `, `[S2] `, ... instead of `- ` dashes (best for interviews/debugging; default `- ` dashes + separate cues recommended for movies) |
 | `--audio-stream <IDX>` | ffmpeg default | Audio track index in multi-track containers (`ffmpeg -map 0:a:<idx>`) |
 | `--start, --from <TIME>` | `0` | Start timestamp in media or `.srt` (`10:00`, `01:15:30`, `10m`, `600`, `1h30m`) |
@@ -313,9 +349,10 @@ All 100 language codes supported by `whisper.cpp` (`g_lang`, IDs `0`–`99`):
 
 ```text
 Video/Audio ─▶ ffmpeg stdout pipe (16 kHz mono f32le, optional dynaudnorm)
+            ─▶ Silero VAD speech regions (CPU) ∪ RTTM speech
             ─▶ Whisper Pass 1 + Pass 2 gap rescue [dropped here to free VRAM]
-            ─▶ tokens_to_words() ─▶ merge_split_numbers() ─▶ [assign_speakers(RTTM)]
-            ─▶ build_cues_with_turns() ─▶ save <stem>.srt
+            ─▶ tokens_to_words() ─▶ merge_split_numbers() ─▶ drop words outside speech
+            ─▶ [assign_speakers(RTTM)] ─▶ build_cues_with_turns() + dialogue merge ─▶ save <stem>.srt
       OR .srt ─▶ translate::parse_srt()
     [if --to] ─▶ group_into_sentences() ─▶ llama-swap /v1 ─▶ split_translated_group()
               ─▶ movie-speed shortening ─▶ script-aware wrap ─▶ <stem>.<lang>.srt
@@ -324,6 +361,7 @@ Video/Audio ─▶ ffmpeg stdout pipe (16 kHz mono f32le, optional dynaudnorm)
 - **Zero-temp-file audio decoding:** `ffmpeg` streams raw 16 kHz mono `f32le` PCM straight into memory.
 - **Loop-free long-form inference:** Uses `set_no_context(true)` to eliminate repetitive hallucination loops over music/silence, and caps GPU runs to **4 CPU threads** by default to keep laptop thermals down.
 - **Adaptive LLM translation:** Chat models (`qwen3.5-*`, `gemma-4-*`) translate and condense in contextual batches (with `:fast` thinking suppression on Qwen). Dedicated MT models (`hy-mt2-*`, `plamo3-*`) translate natively in Stage 1 and swap at most once to a chat model in Stage 2 to shorten only over-budget cues.
+- **Fewer invented words:** Silero VAD (`ggml-silero-v6.2.0.bin`, CPU) and the RTTM speech regions mark where people actually talk; Whisper words that fall outside both (music, room tone, end credits) are dropped, Pass 2 only re-listens inside speech, and Pass 2 no longer uses sampled temperature retries.
 - **Automatic GPU VRAM coordination:** Uses a shared OS lock (`$HOME/.cache/subs-rs/gpu-vram.lock`) and synchronous local `llama-swap` unloading across `subs-rs`, `scripts/diarize_rttm.sh`, and `llm tui`. See [docs/gpu_vram_coordination.md](./docs/gpu_vram_coordination.md).
 - **Per-step timing:** Every run prints a structured `Timing:` breakdown covering container launch, audio decode, Whisper load, transcription speed (`x` real time), gap rescue, cue building, translation, shortening, and total wall-clock time.
 
@@ -345,7 +383,7 @@ subs-rs "/path/with spaces/movie.mp4"
 ```
 
 ### `ffmpeg` reports `no decoder found for: eac3`
-Fedora's default `ffmpeg-free` omits the Dolby Digital Plus (`eac3`) decoder used by `scripts/diarize_rttm.sh`. Enable RPM Fusion Free and install `libavcodec-freeworld`:
+Fedora's default `ffmpeg-free` omits the Dolby Digital Plus (`eac3`) decoder. `subs-rs` then downloads a static `ffmpeg` with full codecs by itself; with `--offline`, or to use the system one, enable RPM Fusion Free and install `libavcodec-freeworld`:
 - **Fedora Atomic (`rpm-ostree`):** `rpm-ostree install libavcodec-freeworld && systemctl reboot`
 - **Fedora / toolbox (`dnf`):**
   ```sh
@@ -364,6 +402,6 @@ Fedora's default `ffmpeg-free` omits the Dolby Digital Plus (`eac3`) decoder use
 
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — Compact technical spec of the pipeline, modules, constants, and container boundary.
 - [STATUS.md](./STATUS.md) — Current state, known limitations, verification commands, and next steps.
-- [HOWTO.md](./HOWTO.md) — Streaming, RTTM speaker diarization (`pyannote.audio` / `sherpa-onnx`), and 1-pass / 2-pass command recipes.
+- [HOWTO.md](./HOWTO.md) — Streaming, token-free RTTM speaker diarization (Nemotron / DiariZen / `sherpa-onnx`, legacy `pyannote.audio`), and 1-pass / 2-pass command recipes.
 - [docs/gpu_vram_coordination.md](./docs/gpu_vram_coordination.md) — Automated GPU VRAM locking and `llama-swap` / `llm tui` coordination.
 - [design/subs_rs_design_system.md](./design/subs_rs_design_system.md) — Design system and tokens for `subs-rs Studio`.

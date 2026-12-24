@@ -1,11 +1,11 @@
 # GPU VRAM Coordination (`subs-rs`, `diarize_rttm.sh`, `llama-swap`, and `llm tui`)
 
-On laptops and workstations with a single 4 GB–8 GB GPU (such as an RTX 3050 Ti 4 GB), running `whisper.cpp` (CUDA), `pyannote.audio` (PyTorch CUDA), and local LLMs via `llama-swap` (`llama-server`) concurrently causes immediate out-of-memory failures (`cudaMalloc failed: out of memory`).
+On laptops and workstations with a single 4 GB–8 GB GPU (such as an RTX 3050 Ti 4 GB), running `whisper.cpp` (CUDA), the diarizer (Nemotron, DiariZen or `pyannote.audio`, PyTorch CUDA), and local LLMs via `llama-swap` (`llama-server`) concurrently causes immediate out-of-memory failures (`cudaMalloc failed: out of memory`).
 
 `subs-rs` and `scripts/diarize_rttm.sh` automate GPU VRAM handoff using two lightweight, zero-daemon primitives:
 
 1. **Cross-process advisory lock (`flock`)** on a shared lock file (`$HOME/.cache/subs-rs/gpu-vram.lock`, overridable via `SUBS_RS_GPU_LOCK`).
-2. **Synchronous `llama-swap` HTTP unload** (`POST /api/models/unload`, fallback `GET /unload`, polling `GET /running` until empty) before Whisper or `pyannote.audio` allocates GPU memory.
+2. **Synchronous `llama-swap` HTTP unload** (`POST /api/models/unload`, fallback `GET /unload`, polling `GET /running` until empty) before Whisper or the diarizer allocates GPU memory.
 
 ---
 
@@ -23,7 +23,7 @@ On laptops and workstations with a single 4 GB–8 GB GPU (such as an RTX 3050 T
 [1] diarize_rttm.sh (host, PyTorch CUDA)
       ├─ Acquire flock($HOME/.cache/subs-rs/gpu-vram.lock)
       ├─ If local llama-swap has running models: POST /api/models/unload -> poll GET /running until []
-      ├─ Run pyannote.audio on CUDA -> write movie.rttm
+      ├─ Run Nemotron / DiariZen / pyannote.audio on CUDA -> write movie.rttm
       └─ Exit -> PyTorch frees VRAM, kernel releases flock
 
 [2] subs-rs (cuda-dev container, Whisper CUDA)
@@ -74,8 +74,8 @@ Given `--llm-url` (default `$LLM_URL` or `http://127.0.0.1:${LLM_PORT:-9931}/v1`
 - `--pause-llm`: Also pause local `llama-swap` while Whisper runs on GPU (resumes automatically when Whisper drops its context). Useful if another client (such as `llm tui`) might send chat requests while a long video is transcribing.
 - `--unload-llm-after`: Immediately unload local `llama-swap` models after `--to` translation finishes.
 
-### `scripts/diarize_rttm.sh`
-- *(Default on `--device auto|cuda|mps`)* Acquires the shared GPU lock and unloads local `llama-swap` before PyTorch loads.
+### Diarization (`subs-rs --diarize` / `--diarize-only`, and the `scripts/diarize_rttm.sh` wrapper)
+- *(Default on `--diarize-device auto|cuda|mps`, GPU backends)* Acquires the shared GPU lock (from Rust, on every OS) and unloads local `llama-swap` before PyTorch loads, then releases it before Whisper takes it.
 - `--llm-url <URL>`: Override the local `llama-swap` URL (default `$LLM_URL` or `http://127.0.0.1:${LLM_PORT:-9931}`).
 - `--no-unload-llm`: Skip unloading `llama-swap`.
 

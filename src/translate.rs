@@ -942,6 +942,11 @@ fn split_translated_group(
 }
 
 pub fn wrap_cue_text(text: &str, max_chars: usize, max_lines: usize) -> String {
+    // A dialogue cue (`- line one` / `- line two`) always keeps one speaker per line, even with
+    // `--max-lines 1`: dashes run together on one line are much harder to scan.
+    if let Some(turns) = split_dialogue_cue(text) {
+        return format_dialogue_turns(&turns);
+    }
     let max_lines = max_lines.max(1);
     if max_lines == 1 {
         let parts: Vec<&str> = text
@@ -965,11 +970,6 @@ pub fn wrap_cue_text(text: &str, max_chars: usize, max_lines: usize) -> String {
             joined.push_str(part);
         }
         return joined;
-    }
-
-    // Preserve multi-speaker dialogue cues on separate dashed lines instead of flattening them.
-    if let Some(turns) = split_dialogue_cue(text) {
-        return format_dialogue_turns(&turns);
     }
 
     let max_chars = max_chars.max(4);
@@ -1974,6 +1974,9 @@ mod tests {
         );
         let wrapped = wrap_cue_text("- どこへ行くの？\n- 市場だよ。", 6, 2);
         assert_eq!(wrapped, "- どこへ行くの？\n- 市場だよ。");
+        // Dialogue stays on two lines even with --max-lines 1 (never "- A - B" on one line).
+        let one_line_dialogue = wrap_cue_text("- Where are you going?\n- Home.", 36, 1);
+        assert_eq!(one_line_dialogue, "- Where are you going?\n- Home.");
     }
 
     #[test]

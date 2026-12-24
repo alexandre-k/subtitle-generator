@@ -25,10 +25,12 @@ struct Cli {
     /// Port for the local web UI
     #[arg(short, long, default_value_t = 8765)]
     port: u16,
-    /// Path to the subs-rs CLI binary (default: auto-detect ~/.local/bin/subs-rs or target/release/subs-rs)
+    /// Path to the subs-rs CLI binary (default: next to this program, then ~/.local/bin/subs-rs,
+    /// target/release/subs-rs, or subs-rs on PATH)
     #[arg(long)]
     subs_bin: Option<PathBuf>,
-    /// Path to scripts/diarize_rttm.sh
+    /// Diarize with this script (e.g. scripts/diarize_rttm.sh, run with bash) instead of
+    /// `subs-rs --diarize-only` (the default, which needs no Bash and works on Windows)
     #[arg(long)]
     diarize_script: Option<PathBuf>,
     /// Default OpenAI-compatible LLM base URL (default: $LLM_URL or http://127.0.0.1:${LLM_PORT:-9931}/v1)
@@ -49,34 +51,30 @@ fn find_subs_bin(explicit: Option<PathBuf>) -> PathBuf {
     if let Some(p) = explicit {
         return p;
     }
-    if let Ok(home) = std::env::var("HOME") {
-        let local = PathBuf::from(&home).join(".local/bin/subs-rs");
+    let exe = format!("subs-rs{}", std::env::consts::EXE_SUFFIX);
+    // Release archives ship subs-rs next to subs-rs-gui.
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+    {
+        let beside = dir.join(&exe);
+        if beside.is_file() {
+            return beside;
+        }
+    }
+    if let Some(home) = dirs::home_dir() {
+        let local = home.join(".local").join("bin").join(&exe);
         if local.is_file() {
             return local;
         }
     }
-    let cwd_rel = PathBuf::from("target/release/subs-rs");
-    if cwd_rel.is_file() {
-        return std::fs::canonicalize(&cwd_rel).unwrap_or(cwd_rel);
-    }
-    let parent_rel = PathBuf::from("../target/release/subs-rs");
-    if parent_rel.is_file() {
-        return std::fs::canonicalize(&parent_rel).unwrap_or(parent_rel);
-    }
-    PathBuf::from("subs-rs")
-}
-
-fn find_diarize_script(explicit: Option<PathBuf>) -> PathBuf {
-    if let Some(p) = explicit {
-        return p;
-    }
-    for cand in ["scripts/diarize_rttm.sh", "../scripts/diarize_rttm.sh"] {
-        let p = PathBuf::from(cand);
+    for rel in ["target/release", "../target/release"] {
+        let p = PathBuf::from(rel).join(&exe);
         if p.is_file() {
             return std::fs::canonicalize(&p).unwrap_or(p);
         }
     }
-    PathBuf::from("scripts/diarize_rttm.sh")
+    PathBuf::from(exe)
 }
 
 fn detect_workspace_dir() -> PathBuf {
@@ -103,7 +101,7 @@ fn resolve_geek_mode(geek: bool, simple: bool, default_geek: bool) -> bool {
 async fn main() {
     let cli = Cli::parse();
     let subs_bin = find_subs_bin(cli.subs_bin);
-    let diarize_script = find_diarize_script(cli.diarize_script);
+    let diarize_script = cli.diarize_script;
     let default_llm_url = cli
         .llm_url
         .map(|u| system::normalize_base_url(&u))
@@ -154,12 +152,24 @@ async fn main() {
         println!("  UI mode        : SubMaker (simple)  [pass --geek for subs-rs Studio]");
     }
     println!("  subs-rs binary : {}", subs_bin.display());
-    println!("  diarize script : {}", diarize_script.display());
+    match &diarize_script {
+        Some(p) => println!("  diarize script : {}", p.display()),
+        None => println!("  diarization    : {} --diarize-only", subs_bin.display()),
+    }
     println!("  default LLM    : {default_llm_url}");
     println!("  uploads dir    : {}", uploads_dir.display());
 
     if !cli.no_open {
-        let _ = Command::new("xdg-open")
+        let mut opener = if cfg!(target_os = "macos") {
+            Command::new("open")
+        } else if cfg!(windows) {
+            let mut c = Command::new("cmd");
+            c.args(["/C", "start", ""]);
+            c
+        } else {
+            Command::new("xdg-open")
+        };
+        let _ = opener
             .arg(&url)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

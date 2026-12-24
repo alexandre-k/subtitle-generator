@@ -41,7 +41,11 @@ pub fn gpu_lock_path() -> PathBuf {
                 .join("gpu-vram.lock");
         }
     }
-    PathBuf::from("/tmp/subs-rs-gpu-vram.lock")
+    // Windows has no $HOME: use the user's home folder there.
+    if let Some(home) = dirs::home_dir() {
+        return home.join(".cache").join("subs-rs").join("gpu-vram.lock");
+    }
+    std::env::temp_dir().join("subs-rs-gpu-vram.lock")
 }
 
 /// Convert an OpenAI base URL (e.g. `http://127.0.0.1:9931/v1`) into the `llama-swap` server root

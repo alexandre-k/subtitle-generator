@@ -10,7 +10,11 @@
 //!   subs-rs movie.mkv --to ja                 -> movie.srt + movie.ja.srt (via llama-swap)
 //!   subs-rs movie.srt --to ja --llm-model plamo3-8b
 
+mod deps;
+mod diarize;
 mod gpu;
+mod models;
+mod tools;
 mod translate;
 
 use clap::Parser;
@@ -19,7 +23,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+use whisper_rs::{
+    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperVadContext,
+    WhisperVadContextParams, WhisperVadParams,
+};
 
 const SAMPLE_RATE: usize = 16_000;
 const RESCUE_WINDOW_SECS: f64 = 25.0;
@@ -27,6 +34,12 @@ const RESCUE_PAD_SECS: f64 = 1.0;
 const RESCUE_SILENCE_RMS: f32 = 0.002; // ~ -54 dBFS: skip truly dead silence
 const RESCUE_TARGET_RMS: f32 = 0.08; // gentle target loudness for quiet dialogue
 const RESCUE_MAX_GAIN: f32 = 8.0;
+/// Seconds of slack around detected speech before a Whisper word counts as "outside speech".
+const SPEECH_GATE_PAD_SECS: f64 = 0.30;
+/// Minimum share of a word's duration that must touch (padded) speech for the word to be kept.
+const SPEECH_MIN_OVERLAP: f64 = 0.25;
+/// Largest pause between two speakers' lines that may still share one `- ` dialogue cue.
+const DIALOGUE_MAX_GAP_SECS: f64 = 1.2;
 
 pub(crate) struct TimedStep {
     pub name: &'static str,
@@ -88,8 +101,10 @@ fn print_timing_summary(steps: &[TimedStep], total: f64) {
 )]
 struct Args {
     /// Video, audio, or existing .srt file (with --to, skips Whisper)
-    media: PathBuf,
-    /// Whisper model file (ggml .bin)
+    #[arg(required_unless_present = "prepare")]
+    media: Option<PathBuf>,
+    /// Whisper model file (ggml .bin); downloaded on first use if missing and named like a
+    /// whisper.cpp model (ggml-*.bin)
     #[arg(short, long, default_value_t = default_model())]
     model: String,
     /// Spoken language code (ja, en, es, th, ...); default: detect
@@ -170,6 +185,59 @@ struct Args {
     /// Path to an external RTTM speaker diarization file for multilingual per-speaker separation
     #[arg(long)]
     diarize_rttm: Option<PathBuf>,
+    /// Silero VAD model (ggml) used to drop words Whisper invents where nobody speaks
+    /// (default: <OS cache dir>/whisper-cpp/ggml-silero-v6.2.0.bin; downloaded on first use)
+    #[arg(long)]
+    vad_model: Option<String>,
+    /// Silero VAD speech probability threshold (lower keeps quieter speech)
+    #[arg(long, default_value_t = 0.35)]
+    vad_threshold: f32,
+    /// Keep every Whisper word, even outside detected speech (disables VAD and RTTM speech gating)
+    #[arg(long)]
+    no_vad: bool,
+    /// Run speaker diarization first (setting up its Python environment on first use) and use the
+    /// resulting <media>.rttm
+    #[arg(long, conflicts_with = "diarize_rttm")]
+    diarize: bool,
+    /// Only diarize: write the RTTM file (to --out, default <media>.rttm) and exit. With
+    /// --prepare: only check ffmpeg and set up the diarization environment (no Whisper models)
+    #[arg(long, conflicts_with_all = ["diarize_rttm", "diarize"])]
+    diarize_only: bool,
+    /// Diarization backend: nemotron, diarizen, sherpa-onnx, or pyannote
+    #[arg(long, default_value = "nemotron", value_name = "NAME")]
+    diarize_backend: String,
+    /// Diarization device: auto, cuda, mps, or cpu (--cpu also selects cpu)
+    #[arg(long, default_value = "auto", value_name = "MODE")]
+    diarize_device: String,
+    /// Diarization model for nemotron (default: nvidia/Nemotron-3-Diarization) or diarizen
+    /// (default: BUT-FIT/diarizen-wavlm-large-s80-md-v2)
+    #[arg(long, value_name = "REPO|DIR")]
+    diarize_model: Option<String>,
+    /// Minimum speaker hint for diarization (diarizen/pyannote; sherpa-onnx: equal min/max fixes
+    /// the count; nemotron finds up to 8 speakers itself)
+    #[arg(long, value_name = "N")]
+    min_speakers: Option<u32>,
+    /// Maximum speaker hint for diarization
+    #[arg(long, value_name = "N")]
+    max_speakers: Option<u32>,
+    /// DiariZen batch size (keeps peak VRAM low on 4 GB GPUs)
+    #[arg(long, default_value_t = 8, value_name = "N")]
+    diarize_batch_size: u32,
+    /// sherpa-onnx clustering threshold (lower = more speakers)
+    #[arg(long, default_value_t = 0.5, value_name = "F")]
+    cluster_threshold: f32,
+    /// PyTorch wheel index for the diarization setup (e.g. https://download.pytorch.org/whl/cu126,
+    /// or pypi); default: chosen from nvidia-smi
+    #[arg(long, value_name = "URL")]
+    torch_index: Option<String>,
+    /// Never download models, ffmpeg, uv or Python environments; fail fast if something is
+    /// missing (also SUBS_RS_OFFLINE=1)
+    #[arg(long, visible_alias = "no-auto-download")]
+    offline: bool,
+    /// Only check ffmpeg and download missing models (plus the diarization environment with
+    /// --diarize; only that with --diarize-only), then exit; no media file needed
+    #[arg(long)]
+    prepare: bool,
     /// Prefix RTTM speaker turns with compact normalized tags (`[S1] `, `[S2] `, ...) instead of `- ` dashes. Note: acoustic voice clusters can drift across long films (whispering, shouting, phone calls); default `- ` dashes + separate cues is recommended for movies while --speaker-labels fits interviews or debugging
     #[arg(long)]
     speaker_labels: bool,
@@ -202,8 +270,111 @@ fn resolve_threads(explicit: Option<usize>, gpu: bool, avail: usize) -> i32 {
 }
 
 fn default_model() -> String {
-    let home = std::env::var("HOME").unwrap_or_default();
-    format!("{home}/.cache/whisper-cpp/ggml-large-v3-turbo-q5_0.bin")
+    models::default_model_path(models::WHISPER_MODEL)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn default_vad_model() -> String {
+    models::default_model_path(models::VAD_MODEL)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// True with `--offline` or `SUBS_RS_OFFLINE=1`.
+fn offline(a: &Args) -> bool {
+    a.offline || tools::offline_env()
+}
+
+/// The `ffmpeg` to decode with: the system one when it has the `eac3` decoder, else a static
+/// build downloaded once (unless offline); the error gives install steps for this OS.
+fn require_ffmpeg(a: &Args) -> Result<PathBuf, String> {
+    deps::resolve_ffmpeg(offline(a))
+}
+
+/// How to install the diarization backend for this run.
+fn diarize_setup(a: &Args) -> diarize::SetupOpts {
+    diarize::SetupOpts {
+        cpu: a.cpu || a.diarize_device.eq_ignore_ascii_case("cpu"),
+        torch_index: a.torch_index.clone(),
+        offline: offline(a),
+        model: a.diarize_model.clone(),
+        prefetch: std::env::var_os("SUBS_RS_NO_PREFETCH").is_none_or(|v| v.is_empty() || v == "0"),
+    }
+}
+
+/// The diarization job for `media`, mirroring the run's audio track and time range.
+fn diarize_opts(a: &Args, media: &Path, out: &Path, range: TimeRange) -> diarize::RunOpts {
+    let device = if a.cpu && a.diarize_device.eq_ignore_ascii_case("auto") {
+        "cpu".to_string()
+    } else {
+        a.diarize_device.clone()
+    };
+    diarize::RunOpts {
+        media: media.to_path_buf(),
+        out: out.to_path_buf(),
+        audio_stream: a.audio_stream,
+        range,
+        backend: a.diarize_backend.clone(),
+        min_speakers: a.min_speakers,
+        max_speakers: a.max_speakers,
+        device,
+        model: a.diarize_model.clone(),
+        batch_size: a.diarize_batch_size,
+        cluster_threshold: a.cluster_threshold,
+        llm_url: a.llm_url.clone(),
+        no_unload_llm: a.no_unload_llm,
+        setup: diarize_setup(a),
+    }
+}
+
+/// `--diarize-only`: write the RTTM file and stop.
+fn diarize_only(a: &Args) -> Result<(), String> {
+    let media = a.media.as_deref().ok_or("missing <MEDIA> argument")?;
+    if !media.is_file() {
+        return Err(format!("not found: {}", media.display()));
+    }
+    let range = resolve_time_range(a.start.as_deref(), a.duration.as_deref(), a.end.as_deref())?;
+    let out = a
+        .out
+        .clone()
+        .unwrap_or_else(|| media.with_extension("rttm"));
+    diarize::run(&diarize_opts(a, media, &out, range))
+}
+
+/// `--prepare`: check ffmpeg, fetch missing models, and set up diarization with `--diarize`.
+fn prepare(a: &Args) -> Result<(), String> {
+    let ffmpeg = require_ffmpeg(a)?;
+    eprintln!("Using ffmpeg: {}", ffmpeg.display());
+    if a.diarize_only {
+        let b = diarize::backend(&a.diarize_backend)?;
+        diarize::ensure_backend(b, &diarize_setup(a))?;
+        println!("==> {} diarization environment is ready", b.name);
+        return Ok(());
+    }
+    models::ensure_model(Path::new(&a.model), offline(a))?;
+    if !a.no_vad {
+        let vad = a.vad_model.clone().unwrap_or_else(default_vad_model);
+        match models::ensure_model(Path::new(&vad), offline(a)) {
+            Ok(_) => {}
+            // Only a VAD model the user asked for is required; the default one is optional.
+            Err(e) if a.vad_model.is_some() => return Err(e),
+            Err(e) => eprintln!("Note: {e}; transcription will run without VAD speech gating"),
+        }
+    }
+    eprintln!(
+        "Models ready in {}",
+        Path::new(&a.model)
+            .parent()
+            .unwrap_or(Path::new("."))
+            .display()
+    );
+    if a.diarize {
+        let b = diarize::backend(&a.diarize_backend)?;
+        diarize::ensure_backend(b, &diarize_setup(a))?;
+        println!("==> {} diarization environment is ready", b.name);
+    }
+    Ok(())
 }
 
 fn resolve_source_max_chars(
@@ -265,6 +436,8 @@ struct RescueConfig<'a> {
     cue_opts: CueOptions,
     min_gap: f64,
     diar_segs: Option<&'a [(f64, f64, String)]>,
+    /// Speech intervals (RTTM and/or Silero VAD) used to target rescue windows and drop invented words.
+    speech: Option<&'a [(f64, f64)]>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -535,12 +708,13 @@ pub fn filter_cues_by_range(
 
 /// Decode any media to 16 kHz mono f32 samples with ffmpeg (what Whisper expects).
 fn load_audio(
+    ffmpeg: &Path,
     path: &Path,
     audio_stream: Option<usize>,
     normalize_audio: bool,
     range: TimeRange,
 ) -> Result<Vec<f32>, String> {
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::new(ffmpeg);
     cmd.args(["-nostdin", "-loglevel", "error"]);
     if range.start > 0.0 {
         cmd.args(["-ss", &format!("{:.3}", range.start)]);
@@ -561,7 +735,7 @@ fn load_audio(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("could not run ffmpeg ({e}); install it in this container"))?;
+        .map_err(|e| format!("could not run {} ({e})", ffmpeg.display()))?;
     let mut bytes = Vec::new();
     child
         .stdout
@@ -596,6 +770,12 @@ fn load_audio(
         .copied()
         .map(f32::from_le_bytes)
         .collect())
+}
+
+/// Debug WAV dumps (`debug_pass1.wav`, `debug_gap_*.wav`) are written only when
+/// `SUBS_RS_DEBUG_WAV=1`, so normal runs do not leave large files in the working directory.
+fn debug_wav_enabled() -> bool {
+    std::env::var_os("SUBS_RS_DEBUG_WAV").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 fn write_wav_mono(path: &Path, samples: &[f32], sample_rate: u32) -> std::io::Result<()> {
@@ -932,6 +1112,112 @@ fn merge_speech_intervals(segs: &[(f64, f64, String)], merge_gap: f64) -> Vec<(f
         out.push((ss, se));
     }
     out
+}
+
+/// Sort and merge plain `(start, end)` speech intervals whose gap is `<= merge_gap`.
+pub fn merge_intervals(intervals: &[(f64, f64)], merge_gap: f64) -> Vec<(f64, f64)> {
+    let mut sorted: Vec<(f64, f64)> = intervals
+        .iter()
+        .copied()
+        .filter(|(s, e)| s.is_finite() && e.is_finite() && e > s)
+        .collect();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for (ss, se) in sorted {
+        if let Some(last) = out.last_mut() {
+            if ss <= last.1 + merge_gap {
+                last.1 = last.1.max(se);
+                continue;
+            }
+        }
+        out.push((ss, se));
+    }
+    out
+}
+
+/// Union of the speech found by RTTM diarization and by Silero VAD. Using the union keeps a
+/// word whenever either detector heard someone, so only words that both agree are silence,
+/// music, or noise get dropped.
+pub fn combine_speech(
+    diar: Option<&[(f64, f64, String)]>,
+    vad: Option<&[(f64, f64)]>,
+) -> Option<Vec<(f64, f64)>> {
+    if diar.is_none() && vad.is_none() {
+        return None;
+    }
+    let mut all: Vec<(f64, f64)> = vad.map(<[_]>::to_vec).unwrap_or_default();
+    if let Some(segs) = diar {
+        all.extend(segs.iter().map(|(s, e, _)| (*s, *e)));
+    }
+    Some(merge_intervals(&all, 0.15))
+}
+
+/// Overlap (seconds) between `[start, end]` and `speech` intervals widened by `pad` on each side.
+fn padded_speech_overlap(start: f64, end: f64, speech: &[(f64, f64)], pad: f64) -> f64 {
+    let (lo, hi) = (start.min(end), start.max(end));
+    // Zero-length words still count when they sit inside padded speech.
+    let probe_hi = if hi - lo < 0.02 { lo + 0.02 } else { hi };
+    let first = speech.partition_point(|&(_, se)| se + pad <= lo);
+    speech[first..]
+        .iter()
+        .take_while(|&&(ss, _)| ss - pad < probe_hi)
+        .map(|&(ss, se)| (probe_hi.min(se + pad) - lo.max(ss - pad)).max(0.0))
+        .sum()
+}
+
+/// Drop words that Whisper placed where neither VAD nor diarization heard speech, which is
+/// where invented words come from (music, room tone, SFX, end-of-film silence). A word stays
+/// when at least `SPEECH_MIN_OVERLAP` of it (or any of it, for very short words) touches speech
+/// padded by `SPEECH_GATE_PAD_SECS`, which absorbs Whisper's usual word-timestamp drift.
+/// Returns the kept words and how many were dropped.
+pub fn drop_words_outside_speech(words: Vec<Word>, speech: &[(f64, f64)]) -> (Vec<Word>, usize) {
+    if speech.is_empty() {
+        // No speech detected at all: keep Whisper's output rather than emptying the file.
+        return (words, 0);
+    }
+    let before = words.len();
+    let kept: Vec<Word> = words
+        .into_iter()
+        .filter(|w| {
+            let dur = (w.end - w.start).max(0.0);
+            let ov = padded_speech_overlap(w.start, w.end, speech, SPEECH_GATE_PAD_SECS);
+            if dur < 0.25 {
+                ov > 0.0
+            } else {
+                ov >= dur * SPEECH_MIN_OVERLAP
+            }
+        })
+        .collect();
+    let dropped = before - kept.len();
+    (kept, dropped)
+}
+
+/// Run Silero VAD (whisper.cpp, CPU only so no VRAM is used) over 16 kHz mono `audio` and return
+/// speech intervals in seconds.
+fn detect_speech_vad(
+    model_path: &str,
+    audio: &[f32],
+    threshold: f32,
+    n_threads: i32,
+) -> Result<Vec<(f64, f64)>, String> {
+    let mut ctx_params = WhisperVadContextParams::new();
+    ctx_params.set_n_threads(n_threads.max(1));
+    ctx_params.set_use_gpu(false);
+    let mut vad = WhisperVadContext::new(model_path, ctx_params)
+        .map_err(|e| format!("could not load VAD model {model_path}: {e:?}"))?;
+    let mut params = WhisperVadParams::new();
+    params.set_threshold(threshold.clamp(0.05, 0.95));
+    params.set_min_speech_duration(150);
+    params.set_min_silence_duration(300);
+    params.set_speech_pad(200);
+    let segs = vad
+        .segments_from_samples(params, audio)
+        .map_err(|e| format!("VAD failed: {e:?}"))?;
+    // whisper.cpp reports VAD segment bounds in centiseconds.
+    let intervals: Vec<(f64, f64)> = segs
+        .map(|seg| (seg.start as f64 / 100.0, seg.end as f64 / 100.0))
+        .collect();
+    Ok(merge_intervals(&intervals, 0.0))
 }
 
 /// Tighten early-stretched Whisper word onsets using RTTM neural speech intervals (`segs`).
@@ -1591,6 +1877,90 @@ fn absorb_and_rebalance_orphan_tails(built: &mut Vec<BuiltCue>, opts: CueOptions
     }
 }
 
+/// The single known speaker of a cue's words, or `None` when unknown or mixed.
+fn cue_speaker(words: &[Word]) -> Option<&str> {
+    let mut found: Option<&str> = None;
+    for w in words {
+        if let Some(spk) = w.speaker.as_deref() {
+            match found {
+                None => found = Some(spk),
+                Some(f) if f != spk => return None,
+                Some(_) => {}
+            }
+        }
+    }
+    found
+}
+
+/// True when a cue's last word closes an utterance (sentence end or an interruption mark).
+fn ends_utterance(words: &[Word]) -> bool {
+    let Some(last) = words.last() else {
+        return false;
+    };
+    let t = strip_trailing_closers(&last.text);
+    word_ends_sentence(&last.text)
+        || t.ends_with('…')
+        || t.ends_with("..")
+        || t.ends_with('—')
+        || t.ends_with('-')
+}
+
+/// Merge a short line from one speaker and the reply from the next speaker into one dialogue
+/// cue (`- line one` / `- line two`), the usual subtitle style for a quick exchange. Applies only
+/// when diarization gave both cues a single, different speaker, each line is a complete utterance
+/// that fits on one line, the pause between them is at most `DIALOGUE_MAX_GAP_SECS`, and the
+/// combined cue stays readable in time. The first cue must not continue a sentence from before.
+fn merge_dialogue_turns(built: &mut Vec<BuiltCue>, opts: CueOptions) {
+    if !opts.speaker_dashes || opts.speaker_labels || opts.max_lines < 2 {
+        return;
+    }
+    let max_chars = opts.max_chars.max(1);
+    let max_span = (opts.max_secs * 1.5).min(7.0).max(opts.max_secs);
+    let mut i = 0usize;
+    while i + 1 < built.len() {
+        let merged_text = {
+            let prev = &built[i];
+            let next = &built[i + 1];
+            let speakers_differ = match (cue_speaker(&prev.words), cue_speaker(&next.words)) {
+                (Some(a), Some(b)) => a != b,
+                _ => false,
+            };
+            let continues_earlier = i > 0 && {
+                let before = &built[i - 1];
+                let same_spk = matches!(
+                    (cue_speaker(&before.words), cue_speaker(&prev.words)),
+                    (Some(a), Some(b)) if a == b
+                );
+                same_spk && prev.start - before.end <= opts.gap && !ends_utterance(&before.words)
+            };
+            let line1 = format!("- {}", join_words(&prev.words, None));
+            let line2 = format!("- {}", join_words(&next.words, None));
+            let eligible = speakers_differ
+                && !prev.is_dashed
+                && !next.is_dashed
+                && prev.label_prefix.is_none()
+                && next.label_prefix.is_none()
+                && !continues_earlier
+                && ends_utterance(&prev.words)
+                && ends_utterance(&next.words)
+                && next.start - prev.end <= DIALOGUE_MAX_GAP_SECS
+                && next.end - prev.start <= max_span
+                && line1.chars().count() <= max_chars
+                && line2.chars().count() <= max_chars;
+            eligible.then(|| format!("{line1}\n{line2}"))
+        };
+        if let Some(text) = merged_text {
+            let next = built.remove(i + 1);
+            let cur = &mut built[i];
+            cur.end = next.end;
+            cur.text = text;
+            cur.words.extend(next.words);
+            cur.is_dashed = true;
+        }
+        i += 1;
+    }
+}
+
 /// Group words into subtitles with sentence-end, pause, and speaker-turn separation.
 /// When `speaker_labels` is true, prefixes each speaker's cue with `[S1] `, `[S2] `, ...
 /// using `speaker_map` so Pass 1 and Pass 2 share consistent speaker numbering.
@@ -1798,6 +2168,7 @@ pub fn build_cues_with_turns(
         &mut cue_is_dashed,
     );
     absorb_and_rebalance_orphan_tails(&mut built, opts);
+    merge_dialogue_turns(&mut built, opts);
     let mut cues: Vec<(f64, f64, String)> = built
         .into_iter()
         .map(|c| (c.start, c.end, c.text))
@@ -2026,16 +2397,16 @@ fn is_hallucinated_segment(
         && (no_speech_prob >= 0.45 || max_token_dur >= 5.0 || has_diar_overlap == Some(false))
 }
 
-fn seg_overlaps_diar(seg_t0: f64, seg_t1: f64, diar_segs: &[(f64, f64, String)]) -> bool {
+fn seg_overlaps_speech(seg_t0: f64, seg_t1: f64, speech: &[(f64, f64)]) -> bool {
     let lo = (seg_t0 - 1.5).max(0.0);
     let hi = seg_t1 + 1.5;
-    diar_segs.iter().any(|(ss, se, _)| *se > lo && *ss < hi)
+    speech.iter().any(|(ss, se)| *se > lo && *ss < hi)
 }
 
 fn extract_tokens_filtered(
     state: &whisper_rs::WhisperState,
     time_offset: f64,
-    diar_segs: Option<&[(f64, f64, String)]>,
+    speech: Option<&[(f64, f64)]>,
 ) -> Vec<(String, i64, i64)> {
     let mut tokens = Vec::new();
     for seg in state.as_iter() {
@@ -2064,8 +2435,8 @@ fn extract_tokens_filtered(
             }
         }
 
-        let diar_ov = diar_segs
-            .map(|segs| seg_overlaps_diar(seg_t0 + time_offset, seg_t1 + time_offset, segs));
+        let diar_ov = speech
+            .map(|segs| seg_overlaps_speech(seg_t0 + time_offset, seg_t1 + time_offset, segs));
         if is_hallucinated_segment(&seg_text, seg_dur, no_speech, max_tok_dur, diar_ov) {
             continue;
         }
@@ -2111,18 +2482,18 @@ fn make_whisper_params<'a, 'b>(
 }
 
 /// Compute Pass 2 rescue windows inside `(gap_start, gap_end)`.
-/// When RTTM diarization segments are available, restricts rescue to RTTM speech regions
-/// (padded by `+-0.5s`, merged across `<= 2.0s` pauses) so Pass 2 skips pure-music stretches
-/// and feeds Whisper clean speech onsets rather than 10s of leading music.
+/// When speech intervals (RTTM diarization and/or Silero VAD) are available, restricts rescue to
+/// speech regions (padded by `+-0.5s`, merged across `<= 2.0s` pauses) so Pass 2 skips pure-music
+/// stretches and feeds Whisper clean speech onsets rather than 10s of leading music.
 fn rescue_windows_for_gap(
     gap_start: f64,
     gap_end: f64,
-    diar_segs: Option<&[(f64, f64, String)]>,
+    speech: Option<&[(f64, f64)]>,
 ) -> Vec<(f64, f64)> {
-    let Some(segs) = diar_segs.filter(|s| !s.is_empty()) else {
+    let Some(segs) = speech.filter(|s| !s.is_empty()) else {
         return split_gap_windows(gap_start, gap_end, RESCUE_WINDOW_SECS);
     };
-    let merged = merge_speech_intervals(segs, 2.0);
+    let merged = merge_intervals(segs, 2.0);
     let mut windows = Vec::new();
     for (ss, se) in merged {
         let sub_s = (ss - 0.5).max(gap_start);
@@ -2152,7 +2523,7 @@ fn rescue_missing_gaps(
     let mut rescued_cues = Vec::new();
     let mut gaps_checked = 0usize;
     for &(gap_start, gap_end) in &gaps {
-        let windows = rescue_windows_for_gap(gap_start, gap_end, cfg.diar_segs);
+        let windows = rescue_windows_for_gap(gap_start, gap_end, cfg.speech);
         let win_count = windows.len();
         if win_count == 0 {
             continue;
@@ -2161,7 +2532,7 @@ fn rescue_missing_gaps(
         let mut had_sound = false;
 
         for (wi, (win_s, win_e)) in windows.into_iter().enumerate() {
-            let pad = if cfg.diar_segs.is_some() {
+            let pad = if cfg.speech.is_some() {
                 0.25
             } else {
                 RESCUE_PAD_SECS
@@ -2180,9 +2551,11 @@ fn rescue_missing_gaps(
             }
             had_sound = true;
             let chunk = boost_slice(raw_slice, rms, RESCUE_TARGET_RMS, RESCUE_MAX_GAIN);
-            let dbg_path = format!("debug_gap_{:.0}s.wav", audio_s);
-            let _ = write_wav_mono(Path::new(&dbg_path), &chunk, SAMPLE_RATE as u32);
-            let p = make_whisper_params(
+            if debug_wav_enabled() {
+                let dbg_path = format!("debug_gap_{:.0}s.wav", audio_s);
+                let _ = write_wav_mono(Path::new(&dbg_path), &chunk, SAMPLE_RATE as u32);
+            }
+            let mut p = make_whisper_params(
                 cfg.lang,
                 cfg.translate,
                 cfg.n_threads,
@@ -2191,10 +2564,13 @@ fn rescue_missing_gaps(
                 -2.0, // accept lower-confidence utterances
                 2.8,  // tolerate slightly noisier entropy before aborting
             );
+            // No temperature fallback here: on boosted, music-backed audio the sampled retries
+            // are where Whisper makes up words. Beam search alone gives the recall boost.
+            p.set_temperature_inc(0.0);
             if state.full(p, &chunk).is_err() {
                 continue;
             }
-            let tokens = extract_tokens_filtered(state, audio_s, cfg.diar_segs);
+            let tokens = extract_tokens_filtered(state, audio_s, cfg.speech);
             let hi_bound = if wi + 1 == win_count {
                 win_e + 0.01
             } else {
@@ -2218,6 +2594,12 @@ fn rescue_missing_gaps(
         }
         gap_words.sort_by(|a, b| a.start.total_cmp(&b.start));
         gap_words = merge_split_numbers(gap_words);
+        if let Some(speech) = cfg.speech {
+            gap_words = drop_words_outside_speech(gap_words, speech).0;
+            if gap_words.is_empty() {
+                continue;
+            }
+        }
         if let Some(segs) = cfg.diar_segs {
             tighten_words_with_rttm(&mut gap_words, segs);
             assign_speakers(&mut gap_words, segs);
@@ -2251,7 +2633,14 @@ fn main() {
     let main_t0 = Instant::now();
     let launch_overhead = read_launch_overhead();
     let a = Args::parse();
-    if let Err(e) = run(&a, launch_overhead, main_t0) {
+    let result = if a.prepare {
+        prepare(&a) // also covers `--prepare --diarize-only` (diarization setup only)
+    } else if a.diarize_only {
+        diarize_only(&a)
+    } else {
+        run(&a, launch_overhead, main_t0)
+    };
+    if let Err(e) = result {
         let total = launch_overhead.unwrap_or(0.0) + main_t0.elapsed().as_secs_f64();
         eprintln!("subs-rs: {e} (after {})", fmt_dur(total));
         std::process::exit(1);
@@ -2314,11 +2703,11 @@ fn default_output_path(
 }
 
 fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), String> {
-    if !a.media.is_file() {
-        return Err(format!("not found: {}", a.media.display()));
+    let media = a.media.as_deref().ok_or("missing <MEDIA> argument")?;
+    if !media.is_file() {
+        return Err(format!("not found: {}", media.display()));
     }
-    let is_srt_input = a
-        .media
+    let is_srt_input = media
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("srt"));
     let target = a.to.as_deref().map(translate::parse_lang);
@@ -2342,30 +2731,48 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
 
     let range = resolve_time_range(a.start.as_deref(), a.duration.as_deref(), a.end.as_deref())?;
 
-    // Validate external RTTM diarization file early before spending time decoding audio or loading Whisper.
-    let diar_segs: Option<Vec<(f64, f64, String)>> = if let Some(ref rttm_path) = a.diarize_rttm {
-        let content = std::fs::read_to_string(rttm_path).map_err(|e| {
-            format!(
-                "could not read diarization RTTM {}: {e}",
-                rttm_path.display()
-            )
-        })?;
-        let segs = parse_rttm(&content);
-        if segs.is_empty() {
-            return Err(format!(
-                "diarization RTTM {} contained no valid SPEAKER segments",
-                rttm_path.display()
-            ));
+    // --diarize: produce <media>.rttm first (bootstrapping the Python environment on first use).
+    let auto_rttm: Option<PathBuf> = if a.diarize {
+        if is_srt_input {
+            return Err("--diarize needs a video or audio file, not an .srt".into());
         }
+        let rttm = media.with_extension("rttm");
         eprintln!(
-            "Loaded {} speaker segments from {}",
-            segs.len(),
-            rttm_path.display()
+            "Diarizing speakers ({}) -> {} ...",
+            a.diarize_backend,
+            rttm.display()
         );
-        Some(segs)
+        diarize::run(&diarize_opts(a, media, &rttm, range))?;
+        Some(rttm)
     } else {
         None
     };
+
+    // Validate external RTTM diarization file early before spending time decoding audio or loading Whisper.
+    let diar_segs: Option<Vec<(f64, f64, String)>> =
+        if let Some(rttm_path) = a.diarize_rttm.as_ref().or(auto_rttm.as_ref()) {
+            let content = std::fs::read_to_string(rttm_path).map_err(|e| {
+                format!(
+                    "could not read diarization RTTM {}: {e}",
+                    rttm_path.display()
+                )
+            })?;
+            let segs = parse_rttm(&content);
+            if segs.is_empty() {
+                return Err(format!(
+                    "diarization RTTM {} contained no valid SPEAKER segments",
+                    rttm_path.display()
+                ));
+            }
+            eprintln!(
+                "Loaded {} speaker segments from {}",
+                segs.len(),
+                rttm_path.display()
+            );
+            Some(segs)
+        } else {
+            None
+        };
 
     let mut steps: Vec<TimedStep> = Vec::new();
     if let Some(secs) = launch_overhead.filter(|&s| s >= 0.05) {
@@ -2378,9 +2785,9 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
 
     let (mut cues, detected_lang, timing_summary) = if is_srt_input {
         let t_read = Instant::now();
-        eprintln!("Reading subtitles from {} ...", a.media.display());
-        let raw = std::fs::read_to_string(&a.media)
-            .map_err(|e| format!("could not read {}: {e}", a.media.display()))?;
+        eprintln!("Reading subtitles from {} ...", media.display());
+        let raw = std::fs::read_to_string(media)
+            .map_err(|e| format!("could not read {}: {e}", media.display()))?;
         let parsed = translate::parse_srt(&raw)?;
         let total_cues = parsed.len();
         let cues = filter_cues_by_range(parsed, range);
@@ -2410,11 +2817,23 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
         };
         (cues, src, None)
     } else {
-        if !Path::new(&a.model).is_file() {
-            return Err(format!(
-                "model not found: {} (download it with the setup script, or pass --model)",
-                a.model
-            ));
+        let ffmpeg = require_ffmpeg(a)?;
+        let t_fetch = Instant::now();
+        let mut fetched = models::ensure_model(Path::new(&a.model), offline(a))?;
+        if !a.no_vad {
+            let vad_path = a.vad_model.clone().unwrap_or_else(default_vad_model);
+            match models::ensure_model(Path::new(&vad_path), offline(a)) {
+                Ok(got) => fetched |= got,
+                Err(e) if a.vad_model.is_some() => return Err(e),
+                Err(e) => eprintln!("  Note: running without VAD speech gating: {e}"),
+            }
+        }
+        if fetched {
+            steps.push(TimedStep {
+                name: "Model download",
+                secs: t_fetch.elapsed().as_secs_f64(),
+                detail: "first run".into(),
+            });
         }
         let gpu = cfg!(any(feature = "cuda", feature = "vulkan", feature = "metal")) && !a.cpu;
         let device_label = if gpu {
@@ -2440,8 +2859,10 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
         } else {
             eprintln!("Reading audio with ffmpeg ...");
         }
-        let audio = load_audio(&a.media, a.audio_stream, a.normalize_audio, range)?;
-        let _ = write_wav_mono(Path::new("debug_pass1.wav"), &audio, SAMPLE_RATE as u32);
+        let audio = load_audio(&ffmpeg, media, a.audio_stream, a.normalize_audio, range)?;
+        if debug_wav_enabled() {
+            let _ = write_wav_mono(Path::new("debug_pass1.wav"), &audio, SAMPLE_RATE as u32);
+        }
         let audio_secs = t_audio.elapsed().as_secs_f64();
         let dur = audio.len() as f64 / SAMPLE_RATE as f64;
         eprintln!(
@@ -2454,6 +2875,43 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             secs: audio_secs,
             detail: format!("{:.1} min audio", dur / 60.0),
         });
+
+        let avail = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
+        let n_threads = resolve_threads(a.threads, gpu, avail);
+
+        // Silero VAD (CPU, a few MB) finds where people actually speak, so words Whisper places
+        // over music or silence can be dropped. Runs before Whisper takes the GPU.
+        let vad_speech: Option<Vec<(f64, f64)>> = if a.no_vad {
+            None
+        } else {
+            let explicit = a.vad_model.is_some();
+            let vad_path = a.vad_model.clone().unwrap_or_else(default_vad_model);
+            if Path::new(&vad_path).is_file() {
+                let t_vad = Instant::now();
+                eprintln!("Detecting speech with Silero VAD ...");
+                let speech = detect_speech_vad(&vad_path, &audio, a.vad_threshold, n_threads)?;
+                let vad_secs = t_vad.elapsed().as_secs_f64();
+                let speech_secs: f64 = speech.iter().map(|(s, e)| e - s).sum();
+                eprintln!(
+                    "  {} speech regions ({:.1} min of speech) in {}",
+                    speech.len(),
+                    speech_secs / 60.0,
+                    fmt_dur(vad_secs)
+                );
+                steps.push(TimedStep {
+                    name: "Speech detection (VAD)",
+                    secs: vad_secs,
+                    detail: format!("{} regions", speech.len()),
+                });
+                Some(speech)
+            } else if explicit {
+                return Err(format!("VAD model not found: {vad_path}"));
+            } else {
+                None // already reported above (--offline or download failed)
+            }
+        };
 
         // Scope Whisper state/context so GPU VRAM is freed before llama-swap loads an LLM.
         // `_vram_guard` is declared first so Rust drops `state` and `ctx` (freeing Whisper VRAM)
@@ -2483,10 +2941,6 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             let load_secs = t_load.elapsed().as_secs_f64();
             eprintln!("  Loaded in {}", fmt_dur(load_secs));
 
-            let avail = std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(4);
-            let n_threads = resolve_threads(a.threads, gpu, avail);
             let mut p = make_whisper_params(
                 &a.lang,
                 a.translate,
@@ -2531,7 +2985,12 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
                 diar_segs.as_deref()
             };
 
-            let tokens = extract_tokens_filtered(&state, 0.0, active_diar);
+            let speech: Option<Vec<(f64, f64)>> = if a.no_vad {
+                None
+            } else {
+                combine_speech(active_diar, vad_speech.as_deref())
+            };
+            let tokens = extract_tokens_filtered(&state, 0.0, speech.as_deref());
             let transcribe_secs = t0.elapsed().as_secs_f64();
             let rtf_now = dur / transcribe_secs.max(0.001);
             eprintln!(
@@ -2568,6 +3027,13 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
 
             let mut speaker_map: HashMap<String, usize> = HashMap::new();
             let mut words = merge_split_numbers(tokens_to_words(&tokens));
+            if let Some(sp) = speech.as_deref() {
+                let (kept, dropped) = drop_words_outside_speech(words, sp);
+                words = kept;
+                if dropped > 0 {
+                    eprintln!("  Dropped {dropped} word(s) Whisper placed outside detected speech");
+                }
+            }
             if let Some(segs) = active_diar {
                 tighten_words_with_rttm(&mut words, segs);
                 assign_speakers(&mut words, segs);
@@ -2591,6 +3057,7 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
                     cue_opts,
                     min_gap: a.min_gap,
                     diar_segs: active_diar,
+                    speech: speech.as_deref(),
                 };
                 let t_rescue = Instant::now();
                 let (rescued, checked, total_gaps) =
@@ -2682,12 +3149,12 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
     };
 
     let out = a.out.clone().unwrap_or_else(|| {
-        default_output_path(&a.media, a.translate, target.as_ref().map(|(c, _)| *c))
+        default_output_path(media, a.translate, target.as_ref().map(|(c, _)| *c))
     });
 
     if let Some((tgt_code, tgt_name)) = target {
         if !is_srt_input {
-            let src_out = default_output_path(&a.media, a.translate, None);
+            let src_out = default_output_path(media, a.translate, None);
             if src_out != out {
                 let t_src = Instant::now();
                 std::fs::write(&src_out, format_srt(&cues))
@@ -2764,6 +3231,56 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepare_needs_no_media_and_offline_has_alias() {
+        let a = Args::try_parse_from(["subs-rs", "--prepare", "--no-auto-download"]).unwrap();
+        assert!(a.prepare && a.offline && a.media.is_none());
+        assert!(Args::try_parse_from(["subs-rs"]).is_err());
+        assert!(Args::try_parse_from([
+            "subs-rs",
+            "f.mp4",
+            "--diarize",
+            "--diarize-rttm",
+            "f.rttm"
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn diarize_opts_pass_range_backend_and_offline() {
+        let a = Args::try_parse_from([
+            "subs-rs",
+            "f.mp4",
+            "--diarize",
+            "--diarize-backend",
+            "diarizen",
+            "--audio-stream",
+            "1",
+            "--min-speakers",
+            "2",
+            "--cpu",
+            "--offline",
+        ])
+        .unwrap();
+        let range = TimeRange {
+            start: 60.0,
+            duration: Some(30.0),
+        };
+        let o = diarize_opts(&a, Path::new("f.mp4"), Path::new("f.rttm"), range);
+        assert_eq!(o.backend, "diarizen");
+        assert_eq!(o.out, Path::new("f.rttm"));
+        assert_eq!(o.audio_stream, Some(1));
+        assert_eq!(o.range, range);
+        assert_eq!(o.min_speakers, Some(2));
+        assert_eq!(o.device, "cpu");
+        assert!(o.setup.offline && o.setup.cpu);
+
+        let only = Args::try_parse_from(["subs-rs", "f.mp4", "--diarize-only", "-o", "x.rttm"]);
+        assert!(only.unwrap().diarize_only);
+        assert!(Args::try_parse_from(["subs-rs", "--diarize-only", "--prepare"]).is_ok());
+        assert!(Args::try_parse_from(["subs-rs", "f.mp4", "--diarize-only", "--diarize"]).is_err());
+    }
 
     #[test]
     fn english_words_and_lines() {
@@ -3094,15 +3611,24 @@ SPEAKER too short
         assert_eq!(cues.len(), 1);
         assert_eq!(cues[0].2, "- Qui est là?\n- Moi.");
 
-        // Pause >= turn_gap -> flushes to separate cues.
+        // Pause >= turn_gap between two short complete lines -> merged into one dialogue cue.
         let spaced = vec![
             mk_word("Bonjour.", 0.0, 0.6, false, Some("spk_x")),
             mk_word("Salut.", 0.9, 1.4, true, Some("spk_y")),
         ];
         let cues_spaced = build_cues_with_turns(&spaced, base_opts, &mut map);
-        assert_eq!(cues_spaced.len(), 2);
-        assert_eq!(cues_spaced[0].2, "Bonjour.");
-        assert_eq!(cues_spaced[1].2, "Salut.");
+        assert_eq!(cues_spaced.len(), 1);
+        assert_eq!(cues_spaced[0].2, "- Bonjour.\n- Salut.");
+
+        // Pause > DIALOGUE_MAX_GAP_SECS -> separate cues.
+        let far = vec![
+            mk_word("Bonjour.", 0.0, 0.6, false, Some("spk_x")),
+            mk_word("Salut.", 2.0, 2.5, true, Some("spk_y")),
+        ];
+        let cues_far = build_cues_with_turns(&far, base_opts, &mut map);
+        assert_eq!(cues_far.len(), 2);
+        assert_eq!(cues_far[0].2, "Bonjour.");
+        assert_eq!(cues_far[1].2, "Salut.");
 
         // max_lines = 1 flushes even on rapid speaker change.
         let one_line_opts = CueOptions {
@@ -3565,7 +4091,8 @@ SPEAKER too short
             (111.457, 113.819, "SPEAKER_02".to_string()),
             (114.562, 119.894, "SPEAKER_02".to_string()),
         ];
-        let wins = rescue_windows_for_gap(0.0, 120.0, Some(&rttm));
+        let speech = combine_speech(Some(&rttm), None).unwrap();
+        let wins = rescue_windows_for_gap(0.0, 120.0, Some(&speech));
         assert_eq!(wins.len(), 1);
         assert!((wins[0].0 - 104.325).abs() < 1e-3);
         assert!((wins[0].1 - 120.0).abs() < 1e-3);
@@ -3636,5 +4163,169 @@ SPEAKER too short
             "second cue should be balanced, not an orphan: {:?}",
             c3[1].2
         );
+    }
+
+    #[test]
+    fn speech_gating_drops_words_over_music_and_keeps_drifted_speech() {
+        let speech = merge_intervals(&[(10.0, 12.0), (1.0, 3.0), (2.9, 4.0)], 0.15);
+        assert_eq!(speech, vec![(1.0, 4.0), (10.0, 12.0)]);
+
+        let words = vec![
+            // Whisper drift: starts 0.2s before speech onset -> kept.
+            mk_word("Hello", 0.8, 1.2, false, Some("A")),
+            mk_word("there.", 1.2, 1.6, true, Some("A")),
+            // Invented over music between 5s and 9s -> dropped.
+            mk_word("Thank", 6.0, 6.4, true, Some("A")),
+            mk_word("you.", 6.4, 7.0, true, Some("A")),
+            // Long stretched word only grazing padded speech (< 25%) -> dropped.
+            mk_word("so", 4.1, 8.0, true, Some("A")),
+            // Zero-length token inside the 0.3s pad -> kept.
+            mk_word("Yes.", 9.8, 9.8, true, Some("B")),
+            mk_word("Fine.", 10.5, 11.0, true, Some("B")),
+        ];
+        let (kept, dropped) = drop_words_outside_speech(words.clone(), &speech);
+        let texts: Vec<&str> = kept.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, vec!["Hello", "there.", "Yes.", "Fine."]);
+        assert_eq!(dropped, 3);
+
+        // No detected speech at all keeps Whisper's output untouched.
+        let (all, none) = drop_words_outside_speech(words.clone(), &[]);
+        assert_eq!(all.len(), words.len());
+        assert_eq!(none, 0);
+
+        // Union of RTTM and VAD speech: a word heard by either detector survives.
+        let rttm = vec![(20.0, 21.0, "A".to_string())];
+        let vad = vec![(1.0, 2.0)];
+        let both = combine_speech(Some(&rttm), Some(&vad)).unwrap();
+        assert_eq!(both, vec![(1.0, 2.0), (20.0, 21.0)]);
+        assert!(combine_speech(None, None).is_none());
+    }
+
+    #[test]
+    fn dialogue_turns_merge_only_complete_short_exchanges() {
+        let opts = CueOptions {
+            max_chars: 36,
+            max_lines: 2,
+            max_secs: 4.5,
+            gap: 0.45,
+            turn_gap: 0.25,
+            speaker_dashes: true,
+            speaker_labels: false,
+        };
+        let mut map = HashMap::new();
+
+        // Question / answer 0.7s apart -> one dialogue cue.
+        let qa = vec![
+            mk_word("Where", 0.0, 0.3, false, Some("A")),
+            mk_word("are", 0.3, 0.5, true, Some("A")),
+            mk_word("you", 0.5, 0.7, true, Some("A")),
+            mk_word("going?", 0.7, 1.1, true, Some("A")),
+            mk_word("Home.", 1.8, 2.3, true, Some("B")),
+        ];
+        let cues = build_cues_with_turns(&qa, opts, &mut map);
+        assert_eq!(cues.len(), 1);
+        assert_eq!(cues[0].2, "- Where are you going?\n- Home.");
+        assert!((cues[0].0 - 0.0).abs() < 1e-9);
+
+        // Same speaker twice -> stays as two plain cues.
+        let same = vec![
+            mk_word("Wait.", 0.0, 0.5, false, Some("A")),
+            mk_word("Listen.", 1.0, 1.5, true, Some("A")),
+        ];
+        let cues_same = build_cues_with_turns(&same, opts, &mut map);
+        assert_eq!(cues_same.len(), 2);
+        assert!(cues_same.iter().all(|c| !c.2.starts_with("- ")));
+
+        // No diarization -> no dialogue dashes.
+        let unknown = vec![
+            mk_word("Wait.", 0.0, 0.5, false, None),
+            mk_word("Why?", 1.0, 1.5, true, None),
+        ];
+        let cues_unknown = build_cues_with_turns(&unknown, opts, &mut map);
+        assert!(cues_unknown.iter().all(|c| !c.2.contains("- ")));
+
+        // A line that does not fit on one dialogue line -> separate cues.
+        let long = vec![
+            mk_word("I", 0.0, 0.2, false, Some("A")),
+            mk_word("never", 0.2, 0.5, true, Some("A")),
+            mk_word("thought", 0.5, 0.8, true, Some("A")),
+            mk_word("we", 0.8, 0.9, true, Some("A")),
+            mk_word("would", 0.9, 1.1, true, Some("A")),
+            mk_word("get", 1.1, 1.3, true, Some("A")),
+            mk_word("this", 1.3, 1.5, true, Some("A")),
+            mk_word("far", 1.5, 1.7, true, Some("A")),
+            mk_word("together.", 1.7, 2.3, true, Some("A")),
+            mk_word("Me", 2.9, 3.1, true, Some("B")),
+            mk_word("neither.", 3.1, 3.6, true, Some("B")),
+        ];
+        let cues_long = build_cues_with_turns(&long, opts, &mut map);
+        assert_eq!(cues_long.len(), 2);
+        assert!(cues_long.iter().all(|c| !c.2.starts_with("- ")));
+
+        // Unfinished first line (no sentence end) -> no merge.
+        let unfinished = vec![
+            mk_word("And", 0.0, 0.3, false, Some("A")),
+            mk_word("then", 0.3, 0.6, true, Some("A")),
+            mk_word("Stop.", 1.2, 1.6, true, Some("B")),
+        ];
+        let cues_unf = build_cues_with_turns(&unfinished, opts, &mut map);
+        assert!(cues_unf.iter().all(|c| !c.2.starts_with("- ")));
+
+        // `--speaker-labels` keeps `[S1]` tags instead of dashes.
+        let labels = CueOptions {
+            speaker_labels: true,
+            ..opts
+        };
+        let cues_lab = build_cues_with_turns(&qa, labels, &mut HashMap::new());
+        assert_eq!(cues_lab.len(), 2);
+        assert!(cues_lab[0].2.starts_with("[S1] "));
+
+        // Spaceless script (Japanese).
+        let ja = vec![
+            mk_word("どこへ", 0.0, 0.5, false, Some("A")),
+            mk_word("行くの？", 0.5, 1.0, false, Some("A")),
+            mk_word("家へ。", 1.6, 2.0, false, Some("B")),
+        ];
+        let ja_opts = CueOptions {
+            max_chars: 22,
+            ..opts
+        };
+        let cues_ja = build_cues_with_turns(&ja, ja_opts, &mut HashMap::new());
+        assert_eq!(cues_ja.len(), 1);
+        assert_eq!(cues_ja[0].2, "- どこへ行くの？\n- 家へ。");
+
+        // The written SRT puts each speaker on their own line.
+        let srt = format_srt(&cues);
+        assert!(
+            srt.contains("\n- Where are you going?\n- Home.\n\n"),
+            "dialogue must be two SRT lines: {srt:?}"
+        );
+    }
+
+    /// Runs Silero VAD on a real file when `SUBS_RS_TEST_VAD_MODEL` and `SUBS_RS_TEST_VAD_AUDIO`
+    /// are set (skipped otherwise, since the model is not part of the repository).
+    #[test]
+    fn silero_vad_detects_speech_regions_when_model_available() {
+        let (Ok(model), Ok(audio_path)) = (
+            std::env::var("SUBS_RS_TEST_VAD_MODEL"),
+            std::env::var("SUBS_RS_TEST_VAD_AUDIO"),
+        ) else {
+            return;
+        };
+        let audio = load_audio(
+            Path::new("ffmpeg"),
+            Path::new(&audio_path),
+            None,
+            false,
+            TimeRange::default(),
+        )
+        .unwrap();
+        let speech = detect_speech_vad(&model, &audio, 0.35, 2).unwrap();
+        eprintln!("VAD speech: {speech:?}");
+        assert!(!speech.is_empty());
+        let dur = audio.len() as f64 / SAMPLE_RATE as f64;
+        assert!(speech
+            .iter()
+            .all(|&(s, e)| s >= 0.0 && e > s && e <= dur + 0.5));
     }
 }
