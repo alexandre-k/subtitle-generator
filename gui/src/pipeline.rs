@@ -396,6 +396,50 @@ pub fn build_diarize_args(req: &PipelineRequest, out_rttm: &Path) -> Vec<String>
     args
 }
 
+/// The diarization command: `subs-rs` with the arguments translated by `to_subs_rs_diarize_args`,
+/// or `bash <script> ARGS` when the GUI was started with `--diarize-script`.
+fn diarize_command(subs_bin: &Path, script: Option<&Path>, script_args: Vec<String>) -> Command {
+    match script {
+        Some(script) => {
+            let mut cmd = Command::new("bash");
+            cmd.arg(script).args(script_args);
+            cmd
+        }
+        None => {
+            let mut cmd = Command::new(subs_bin);
+            cmd.args(to_subs_rs_diarize_args(&script_args));
+            cmd
+        }
+    }
+}
+
+/// Translate `diarize_rttm.sh` arguments into `subs-rs --diarize-only` (or, with `--setup-only`,
+/// `subs-rs --prepare --diarize-only`) arguments.
+pub fn to_subs_rs_diarize_args(script_args: &[String]) -> Vec<String> {
+    let mut out = vec!["--diarize-only".to_string()];
+    let mut it = script_args.iter();
+    while let Some(a) = it.next() {
+        let renamed = match a.as_str() {
+            "-o" => Some("--out"),
+            "--backend" => Some("--diarize-backend"),
+            "--device" => Some("--diarize-device"),
+            "--model" => Some("--diarize-model"),
+            "--batch-size" => Some("--diarize-batch-size"),
+            _ => None,
+        };
+        match (renamed, a.as_str()) {
+            (Some(flag), _) => {
+                out.push(flag.into());
+                out.extend(it.next().cloned());
+            }
+            (None, "--setup-only") => out.push("--prepare".into()),
+            (None, "--no-setup") => out.push("--offline".into()),
+            _ => out.push(a.clone()),
+        }
+    }
+    out
+}
+
 /// Arguments for `diarize_rttm.sh --setup-only`: install the request's backend if it is missing.
 pub fn build_diarize_setup_args(req: &PipelineRequest) -> Vec<String> {
     let mut args = vec![
@@ -877,7 +921,7 @@ impl PipelineManager {
         &self,
         req: PipelineRequest,
         subs_bin: PathBuf,
-        diarize_script: PathBuf,
+        diarize_script: Option<PathBuf>,
         on_complete: CompleteCallback,
     ) -> Result<PipelineState, String> {
         {
@@ -1000,11 +1044,12 @@ impl PipelineManager {
                     && run_error.is_none()
                     && !setup.diarize_ready.contains(&backend)
                 {
-                    let mut cmd = Command::new("bash");
-                    cmd.arg(&diarize_script)
-                        .args(build_diarize_setup_args(&req))
-                        .stdout(Stdio::piped())
-                        .stderr(Stdio::piped());
+                    let mut cmd = diarize_command(
+                        &subs_bin,
+                        diarize_script.as_deref(),
+                        build_diarize_setup_args(&req),
+                    );
+                    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
                     match run_streaming_command(cmd, t0, &state_arc, &events_tx, &mut cancel_rx)
                         .await
                     {
@@ -1023,20 +1068,12 @@ impl PipelineManager {
             if run_diarize && !cancelled && run_error.is_none() {
                 let media_p = Path::new(&req.media_path);
                 let out_rttm = media_p.with_extension("rttm");
-                let diar_args = build_diarize_args(&req, &out_rttm);
-                let mut cmd = Command::new("bash");
-                cmd.arg(&diarize_script)
-                    .args(&diar_args)
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped());
-
-                if let Some(home) = std::env::var_os("HOME") {
-                    let venv_bin = PathBuf::from(home).join(".venvs/diarize/bin");
-                    if venv_bin.is_dir() {
-                        let cur_path = std::env::var("PATH").unwrap_or_default();
-                        cmd.env("PATH", format!("{}:{cur_path}", venv_bin.display()));
-                    }
-                }
+                let mut cmd = diarize_command(
+                    &subs_bin,
+                    diarize_script.as_deref(),
+                    build_diarize_args(&req, &out_rttm),
+                );
+                cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
                 if let Some(tok) = req
                     .hf_token
                     .as_deref()
@@ -1377,6 +1414,47 @@ mod tests {
         );
         let d = st.steps.iter().find(|s| s.id == "diarize").unwrap();
         assert_eq!(d.status, StepStatus::Active);
+    }
+
+    #[test]
+    fn diarize_runs_through_subs_rs_without_bash() {
+        let req: PipelineRequest = serde_json::from_str(
+            r#"{"media_path":"/m/film.mp4","audio_stream":1,"min_speakers":2,"diarize_device":"cpu"}"#,
+        )
+        .unwrap();
+        let args = to_subs_rs_diarize_args(&build_diarize_args(&req, Path::new("/m/film.rttm")));
+        assert_eq!(args[0], "--diarize-only");
+        let at = |flag: &str| {
+            args.iter()
+                .position(|x| x == flag)
+                .map(|i| args[i + 1].as_str())
+        };
+        assert_eq!(args[1], "/m/film.mp4");
+        assert_eq!(at("--out"), Some("/m/film.rttm"));
+        assert_eq!(at("--diarize-backend"), Some("nemotron"));
+        assert_eq!(at("--diarize-device"), Some("cpu"));
+        assert_eq!(at("--audio-stream"), Some("1"));
+        assert_eq!(at("--min-speakers"), Some("2"));
+        assert!(!args
+            .iter()
+            .any(|a| a == "--backend" || a == "-o" || a == "--device"));
+
+        let setup = to_subs_rs_diarize_args(&build_diarize_setup_args(&req));
+        assert_eq!(
+            setup,
+            [
+                "--diarize-only",
+                "--prepare",
+                "--diarize-backend",
+                "nemotron",
+                "--diarize-device",
+                "cpu"
+            ]
+        );
+        let cmd = diarize_command(Path::new("/bin/subs-rs"), None, vec!["--setup-only".into()]);
+        assert_eq!(cmd.as_std().get_program(), "/bin/subs-rs");
+        let cmd = diarize_command(Path::new("/bin/subs-rs"), Some(Path::new("d.sh")), vec![]);
+        assert_eq!(cmd.as_std().get_program(), "bash");
     }
 
     #[test]

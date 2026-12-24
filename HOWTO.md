@@ -17,20 +17,20 @@ And on the receiver-side we open VLC and connect through `http` with: `http://19
 
 On NVIDIA's model card it cuts DER on DIHARD III from 19.09% to 12.73% against the earlier Streaming Sortformer v2.1 (no collar, offline 30.4 s setting); DiariZen Large v2 reports 14.5% and pyannote 3.1 21.7% on the same set. It handles overlapping speech and **tracks at most 8 speakers per file**: for a film with a larger speaking cast, use the DiariZen backend below.
 
-It lives in its own venv (`~/.venvs/nemotron`, Python 3.12). `diarize_rttm.sh` (and so `subs-rs --diarize` and the GUI) installs it the first time the backend is used, under a lock so two runs never install it at once, and shows the install output live; `--no-setup` (or `SUBS_RS_OFFLINE=1`) makes it fail instead. To install ahead of time, or with other options:
+It lives in its own venv (`~/.venvs/nemotron`, Python 3.12). `subs-rs` diarizes in Rust on Linux, macOS and Windows (`subs-rs --diarize`, `subs-rs --diarize-only`, the GUI, or the `scripts/diarize_rttm.sh` wrapper), with no Bash, `flock` or Python needed beforehand. The first time a backend is used it installs it with [`uv`](https://github.com/astral-sh/uv) (from `PATH`, or downloaded from PyPI into `<cache>/subs-rs/bin`), which also fetches a private Python, under a lock so two runs never install it at once, and shows the install output live; `--offline` (or `SUBS_RS_OFFLINE=1`) makes it fail instead. To install ahead of time, or with other options:
 
 ```sh
-./scripts/setup_diarize.sh                  # PyTorch build chosen from nvidia-smi (CUDA 12.x -> cu128, 13.x -> latest)
-./scripts/setup_diarize.sh --cpu            # CPU-only PyTorch wheels
-./scripts/setup_diarize.sh --torch-index https://download.pytorch.org/whl/cu126   # pick a build yourself
-./scripts/setup_diarize.sh --sherpa         # also add the light sherpa-onnx CPU backend
+subs-rs --prepare --diarize-only                       # PyTorch build chosen from nvidia-smi (CUDA 12.x -> cu128, 13.x -> latest on Linux)
+subs-rs --prepare --diarize-only --cpu                 # CPU-only PyTorch wheels
+subs-rs --prepare --diarize-only --torch-index https://download.pytorch.org/whl/cu126   # pick a build yourself
+subs-rs --prepare --diarize-only --diarize-backend sherpa-onnx   # the light CPU backend
 ```
 
-The script uses [`uv`](https://github.com/astral-sh/uv) to fetch a private Python 3.12 if available (otherwise it needs `python3.12` on `PATH`) and pre-downloads the model (~400 MB). Without `nvidia-smi` it installs CPU wheels. If `nvidia-smi` fails, hangs (15 s timeout), or prints no readable `CUDA Version: X.Y`, it warns and installs the CUDA 12.8 wheels; if those cannot use the GPU, `--device auto` still diarizes on the CPU.
+(`./scripts/setup_diarize.sh` still takes its old options and runs the same thing.) The setup pre-downloads the model (~400 MB; `SUBS_RS_NO_PREFETCH=1` skips that). Without `nvidia-smi` it installs CPU wheels; on macOS it installs PyPI's wheels with Apple Silicon MPS support. If `nvidia-smi` fails, hangs (15 s timeout), or prints no readable `CUDA Version: X.Y`, it warns and installs the CUDA 12.8 wheels; if those cannot use the GPU, `--device auto` still diarizes on the CPU.
 
 **4 GB VRAM:** the model has 99M parameters and runs in bf16 on RTX 30xx and newer (fp32 on older GPUs). It walks the whole film in 3.4 s chunks with a bounded speaker cache, so speaker numbers stay consistent across the film and GPU memory barely grows with its length. Audio features are computed in 60 s blocks, which keeps RAM to about 1.6 GB for one hour of audio on CPU. It prints `Nemotron peak VRAM: ... MiB` at the end and falls back to the CPU on an out-of-memory error. Whisper and the diarizer never share the GPU: both take the same GPU lock and run one after the other, and local `llama-swap` models are unloaded first.
 
-**DiariZen (more than 8 speakers):** `--backend diarizen` runs [DiariZen](https://github.com/BUTSpeechFIT/DiariZen) Large v2 (`BUT-FIT/diarizen-wavlm-large-s80-md-v2`), also public and token-free, with no speaker limit (speakers are found by clustering). On its published benchmarks it beats pyannote 3.1 everywhere (DER, no collar: VoxConverse 9.1 vs 11.3, MSDWild 15.8 vs 25.3, DIHARD3 14.5 vs 21.7). It pins PyTorch 2.1.1 (CUDA 12.1), which may not run on the newest GPUs, and its weights are CC BY-NC 4.0 (non-commercial use). Install it with `./scripts/setup_diarize.sh --backend diarizen` (`~/.venvs/diarizen`, Python 3.10); it runs with `--batch-size 8`, halves the batch on an out-of-memory error, then falls back to the CPU.
+**DiariZen (more than 8 speakers):** `--backend diarizen` runs [DiariZen](https://github.com/BUTSpeechFIT/DiariZen) Large v2 (`BUT-FIT/diarizen-wavlm-large-s80-md-v2`), also public and token-free, with no speaker limit (speakers are found by clustering). On its published benchmarks it beats pyannote 3.1 everywhere (DER, no collar: VoxConverse 9.1 vs 11.3, MSDWild 15.8 vs 25.3, DIHARD3 14.5 vs 21.7). It pins PyTorch 2.1.1 (CUDA 12.1), which may not run on the newest GPUs, and its weights are CC BY-NC 4.0 (non-commercial use). It installs on first use like the others (`~/.venvs/diarizen`, Python 3.10) but needs `git`, because DiariZen and its `pyannote-audio` submodule come from its Git repository; it runs with `--batch-size 8`, halves the batch on an out-of-memory error, then falls back to the CPU.
 
 **Lighter CPU option:** `--backend sherpa-onnx` (its own `~/.venvs/sherpa-onnx`, set up on first use) runs the ONNX export of pyannote segmentation-3.0 with WeSpeaker ResNet34 embeddings, downloaded automatically from the sherpa-onnx GitHub releases into `~/.cache/subs-rs/sherpa-onnx`. It is fast but less accurate; pass equal `--min-speakers`/`--max-speakers` to fix the speaker count, or tune `--cluster-threshold` (lower = more speakers).
 
@@ -56,7 +56,7 @@ CUDA **is** active (that warning only fires on Ampere+ NVIDIA GPUs such as the R
   ```sh
   python3 -c 'import torch; print("cuda:", torch.cuda.is_available(), "| device:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu")'
   ```
-- **Force a device** with `scripts/diarize_rttm.sh`: pass `--device cuda` (fails instead of falling back to CPU) or `--device cpu`.
+- **Force a device:** pass `--diarize-device cuda` to `subs-rs` (or `--device cuda` to `scripts/diarize_rttm.sh`; fails instead of falling back to CPU), or `cpu`.
 - **Automatic VRAM handoff with `llama-swap` / `llm tui`:** Both `scripts/diarize_rttm.sh` (when using GPU) and `subs-rs` (on GPU) acquire a shared OS lock (`${SUBS_RS_GPU_LOCK:-$HOME/.cache/subs-rs/gpu-vram.lock}`) and automatically unload active local `llama-swap` models (`POST /api/models/unload`) before allocating CUDA memory. Use `--no-unload-llm` to opt out, `--pause-llm` in `subs-rs` to also pause `llama-swap` during Whisper, or `--unload-llm-after` to free VRAM immediately after `--to` finishes. See [docs/gpu_vram_coordination.md](./docs/gpu_vram_coordination.md) for `llama-swap` `ttl` and `llm tui` integration snippets.
 
 ## 1. Extract Matching 16 kHz Mono Audio

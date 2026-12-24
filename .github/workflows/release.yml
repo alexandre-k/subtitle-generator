@@ -1,0 +1,138 @@
+# Build standalone subs-rs + subs-rs-gui archives and attach them to the GitHub release of a
+# version tag (v*). Run it by hand (Actions > Release > Run workflow) to build the archives as
+# workflow artifacts without making a release.
+#
+# Nothing here is tied to one machine: no Distrobox, no nvidia_uvm, no single CUDA architecture.
+# At run time the binaries download what they miss (Whisper/VAD models, a static ffmpeg, uv and
+# the diarization venvs) on first use.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.archive }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Vulkan runs on NVIDIA, AMD and Intel GPUs, and whisper.cpp uses the CPU without one.
+          - os: ubuntu-22.04
+            features: vulkan
+            archive: subs-rs-linux-x86_64
+            vulkan: true
+          - os: macos-14
+            features: metal
+            archive: subs-rs-macos-arm64
+            vulkan: false
+          - os: windows-2022
+            features: vulkan
+            archive: subs-rs-windows-x86_64
+            vulkan: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the Vulkan SDK (headers and the glslc shader compiler)
+        if: matrix.vulkan
+        uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          vulkan_version: latest
+          install_runtime: true
+          cache: true
+          stripdown: true
+      - name: Install the Vulkan loader (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libvulkan1
+      - name: Point bindgen at LLVM (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+      - name: Build subs-rs (${{ matrix.features }})
+        run: cargo build --release --features ${{ matrix.features }}
+      - name: Build subs-rs-gui
+        run: cargo build --release --manifest-path gui/Cargo.toml
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=""
+          [[ "$RUNNER_OS" == Windows ]] && exe=".exe"
+          dir="${{ matrix.archive }}"
+          mkdir -p "$dir"
+          cp "target/release/subs-rs$exe" "gui/target/release/subs-rs-gui$exe" "$dir/"
+          cp README.md HOWTO.md "$dir/"
+          [[ -f LICENSE ]] && cp LICENSE "$dir/"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            7z a -tzip "$dir.zip" "$dir" > /dev/null
+            echo "ASSET=$dir.zip" >> "$GITHUB_ENV"
+          else
+            tar -czf "$dir.tar.gz" "$dir"
+            echo "ASSET=$dir.tar.gz" >> "$GITHUB_ENV"
+          fi
+      - name: Smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          exe=""
+          [[ "$RUNNER_OS" == Windows ]] && exe=".exe"
+          "${{ matrix.archive }}/subs-rs$exe" --help > /dev/null
+          "${{ matrix.archive }}/subs-rs-gui$exe" --help > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: ${{ env.ASSET }}
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.ASSET }}
+
+  # Optional NVIDIA CUDA build for Linux. It needs the CUDA runtime and cuBLAS (CUDA 12) on the
+  # user's machine, so the Vulkan archive stays the default; a failure here does not stop a release.
+  build-cuda:
+    name: subs-rs-linux-x86_64-cuda
+    runs-on: ubuntu-22.04
+    continue-on-error: true
+    env:
+      # Turing through Hopper (RTX 20xx-40xx, A100, H100) plus PTX for newer GPUs.
+      CMAKE_CUDA_ARCHITECTURES: "75-real;80-real;86-real;89-real;90"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Jimver/cuda-toolkit@v0.2.24
+        with:
+          cuda: "12.8.1"
+          method: network
+          sub-packages: '["nvcc", "cudart", "cudart-dev"]'
+          non-cuda-sub-packages: '["libcublas", "libcublas-dev"]'
+      - name: Build subs-rs (cuda)
+        run: cargo build --release --features cuda
+      - name: Build subs-rs-gui
+        run: cargo build --release --manifest-path gui/Cargo.toml
+      - name: Package
+        run: |
+          set -euo pipefail
+          dir=subs-rs-linux-x86_64-cuda
+          mkdir -p "$dir"
+          cp target/release/subs-rs gui/target/release/subs-rs-gui README.md HOWTO.md "$dir/"
+          [[ -f LICENSE ]] && cp LICENSE "$dir/"
+          tar -czf "$dir.tar.gz" "$dir"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: subs-rs-linux-x86_64-cuda
+          path: subs-rs-linux-x86_64-cuda.tar.gz
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: subs-rs-linux-x86_64-cuda.tar.gz

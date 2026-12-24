@@ -4,9 +4,8 @@
 #   ./setup.sh            build (first time ~5 GB container + ~10 min compile)
 #   ./setup.sh --rebuild  rebuild after changing the code
 # Afterwards:  subs-rs movie.mkv   or   subs-rs-gui
-# Models and the diarization Python environment are not installed here: subs-rs downloads missing
-# Whisper/VAD models on first use, and scripts/diarize_rttm.sh sets up its environment on first use
-# (run `subs-rs --prepare [--diarize]` to do it ahead of time).
+# Models, ffmpeg, uv and the diarization Python environments are not installed here: subs-rs
+# fetches whatever is missing on first use (`subs-rs --prepare [--diarize]` does it ahead of time).
 set -euo pipefail
 
 BOX="cuda-dev"
@@ -121,26 +120,13 @@ chmod +x "$HOME/.local/bin/subs-rs"
 # The GUI needs no CUDA: it runs on the host and calls the subs-rs launcher above.
 cat > "$HOME/.local/bin/subs-rs-gui" <<EOF
 #!/usr/bin/env bash
-# launcher: runs subs-rs-gui from '$HERE' so it finds scripts/diarize_rttm.sh
+# launcher: runs subs-rs-gui from '$HERE' (it finds subs-rs in ~/.local/bin)
 cd '$HERE' && exec '$HERE/gui/target/release/subs-rs-gui' "\$@"
 EOF
 chmod +x "$HOME/.local/bin/subs-rs-gui"
 
-# Warn if host ffmpeg lacks eac3 (Dolby Digital Plus), which diarize_rttm.sh uses outside the container.
-if ! command -v ffmpeg >/dev/null 2>&1; then
-  warn "Host ffmpeg not found (needed by scripts/diarize_rttm.sh for speaker diarization)."
-elif ! ffmpeg -decoders 2>/dev/null | grep -qw eac3; then
-  warn "Host ffmpeg lacks the 'eac3' decoder (common with Fedora's ffmpeg-free)."
-  if [[ -e /run/ostree-booted ]]; then
-    warn "  To decode Dolby Digital Plus audio for diarization on Fedora Atomic:"
-    warn "    rpm-ostree install libavcodec-freeworld && systemctl reboot"
-  else
-    warn "  On Fedora, enable RPM Fusion Free and install libavcodec-freeworld:"
-    warn "    sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-\$(rpm -E %fedora).noarch.rpm"
-    warn "    sudo dnf install libavcodec-freeworld"
-  fi
-  warn "  (Also run the dnf commands inside any toolbox where you run the GUI or diarize_rttm.sh.)"
-fi
+# No ffmpeg check here: subs-rs uses the system ffmpeg when it has the eac3 decoder and otherwise
+# downloads a static build with full codecs on first use (unless --offline).
 
 t0=$SECONDS
 say "Checking that the CUDA build sees the GPU"

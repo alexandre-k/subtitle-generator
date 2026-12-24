@@ -11,8 +11,10 @@
 //!   subs-rs movie.srt --to ja --llm-model plamo3-8b
 
 mod deps;
+mod diarize;
 mod gpu;
 mod models;
+mod tools;
 mod translate;
 
 use clap::Parser;
@@ -193,18 +195,47 @@ struct Args {
     /// Keep every Whisper word, even outside detected speech (disables VAD and RTTM speech gating)
     #[arg(long)]
     no_vad: bool,
-    /// Run speaker diarization first (scripts/diarize_rttm.sh, setting up its Python environment
-    /// on first use) and use the resulting <media>.rttm
+    /// Run speaker diarization first (setting up its Python environment on first use) and use the
+    /// resulting <media>.rttm
     #[arg(long, conflicts_with = "diarize_rttm")]
     diarize: bool,
-    /// Diarization backend for --diarize: nemotron, diarizen, sherpa-onnx, or pyannote
+    /// Only diarize: write the RTTM file (to --out, default <media>.rttm) and exit. With
+    /// --prepare: only check ffmpeg and set up the diarization environment (no Whisper models)
+    #[arg(long, conflicts_with_all = ["diarize_rttm", "diarize"])]
+    diarize_only: bool,
+    /// Diarization backend: nemotron, diarizen, sherpa-onnx, or pyannote
     #[arg(long, default_value = "nemotron", value_name = "NAME")]
     diarize_backend: String,
-    /// Never download models or set up Python environments; fail fast if something is missing
+    /// Diarization device: auto, cuda, mps, or cpu (--cpu also selects cpu)
+    #[arg(long, default_value = "auto", value_name = "MODE")]
+    diarize_device: String,
+    /// Diarization model for nemotron (default: nvidia/Nemotron-3-Diarization) or diarizen
+    /// (default: BUT-FIT/diarizen-wavlm-large-s80-md-v2)
+    #[arg(long, value_name = "REPO|DIR")]
+    diarize_model: Option<String>,
+    /// Minimum speaker hint for diarization (diarizen/pyannote; sherpa-onnx: equal min/max fixes
+    /// the count; nemotron finds up to 8 speakers itself)
+    #[arg(long, value_name = "N")]
+    min_speakers: Option<u32>,
+    /// Maximum speaker hint for diarization
+    #[arg(long, value_name = "N")]
+    max_speakers: Option<u32>,
+    /// DiariZen batch size (keeps peak VRAM low on 4 GB GPUs)
+    #[arg(long, default_value_t = 8, value_name = "N")]
+    diarize_batch_size: u32,
+    /// sherpa-onnx clustering threshold (lower = more speakers)
+    #[arg(long, default_value_t = 0.5, value_name = "F")]
+    cluster_threshold: f32,
+    /// PyTorch wheel index for the diarization setup (e.g. https://download.pytorch.org/whl/cu126,
+    /// or pypi); default: chosen from nvidia-smi
+    #[arg(long, value_name = "URL")]
+    torch_index: Option<String>,
+    /// Never download models, ffmpeg, uv or Python environments; fail fast if something is
+    /// missing (also SUBS_RS_OFFLINE=1)
     #[arg(long, visible_alias = "no-auto-download")]
     offline: bool,
     /// Only check ffmpeg and download missing models (plus the diarization environment with
-    /// --diarize), then exit; no media file needed
+    /// --diarize; only that with --diarize-only), then exit; no media file needed
     #[arg(long)]
     prepare: bool,
     /// Prefix RTTM speaker turns with compact normalized tags (`[S1] `, `[S2] `, ...) instead of `- ` dashes. Note: acoustic voice clusters can drift across long films (whispering, shouting, phone calls); default `- ` dashes + separate cues is recommended for movies while --speaker-labels fits interviews or debugging
@@ -250,111 +281,81 @@ fn default_vad_model() -> String {
         .into_owned()
 }
 
-/// Check ffmpeg before decoding: missing is an error with install steps for this OS; a build
-/// without the `eac3` decoder only warns, since only Dolby Digital Plus tracks need it.
-fn require_ffmpeg() -> Result<(), String> {
-    let platform = deps::detect_platform();
-    match deps::check_ffmpeg() {
-        deps::FfmpegStatus::Ok => Ok(()),
-        deps::FfmpegStatus::NoEac3 => {
-            eprintln!(
-                "subs-rs: warning: {}",
-                deps::ffmpeg_install_hint(platform, true)
-            );
-            Ok(())
-        }
-        deps::FfmpegStatus::Missing => Err(deps::ffmpeg_install_hint(platform, false)),
+/// True with `--offline` or `SUBS_RS_OFFLINE=1`.
+fn offline(a: &Args) -> bool {
+    a.offline || tools::offline_env()
+}
+
+/// The `ffmpeg` to decode with: the system one when it has the `eac3` decoder, else a static
+/// build downloaded once (unless offline); the error gives install steps for this OS.
+fn require_ffmpeg(a: &Args) -> Result<PathBuf, String> {
+    deps::resolve_ffmpeg(offline(a))
+}
+
+/// How to install the diarization backend for this run.
+fn diarize_setup(a: &Args) -> diarize::SetupOpts {
+    diarize::SetupOpts {
+        cpu: a.cpu || a.diarize_device.eq_ignore_ascii_case("cpu"),
+        torch_index: a.torch_index.clone(),
+        offline: offline(a),
+        model: a.diarize_model.clone(),
+        prefetch: std::env::var_os("SUBS_RS_NO_PREFETCH").is_none_or(|v| v.is_empty() || v == "0"),
     }
 }
 
-/// Find `scripts/diarize_rttm.sh`: `$SUBS_RS_DIARIZE_SCRIPT`, then next to the executable (up to
-/// three folders up, which covers `target/release/subs-rs`), then the current folder.
-fn find_diarize_script() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("SUBS_RS_DIARIZE_SCRIPT").filter(|p| !p.is_empty()) {
-        return Some(PathBuf::from(p));
-    }
-    let rel = Path::new("scripts").join("diarize_rttm.sh");
-    if let Ok(exe) = std::env::current_exe() {
-        for dir in exe.ancestors().skip(1).take(4) {
-            let cand = dir.join(&rel);
-            if cand.is_file() {
-                return Some(cand);
-            }
-        }
-    }
-    std::env::current_dir()
-        .ok()
-        .map(|d| d.join(&rel))
-        .filter(|p| p.is_file())
-}
-
-/// Arguments for `diarize_rttm.sh`, mirroring the job's audio track and time range.
-fn diarize_script_args(a: &Args, media: &Path, out: &Path) -> Vec<String> {
-    let mut args = vec![
-        media.to_string_lossy().into_owned(),
-        "-o".into(),
-        out.to_string_lossy().into_owned(),
-        "--backend".into(),
-        a.diarize_backend.clone(),
-        "--llm-url".into(),
-        a.llm_url.clone(),
-    ];
-    if let Some(idx) = a.audio_stream {
-        args.extend(["--audio-stream".into(), idx.to_string()]);
-    }
-    for (flag, val) in [
-        ("--start", &a.start),
-        ("--duration", &a.duration),
-        ("--end", &a.end),
-    ] {
-        if let Some(v) = val {
-            args.extend([flag.into(), v.clone()]);
-        }
-    }
-    if a.no_unload_llm {
-        args.push("--no-unload-llm".into());
-    }
-    if a.cpu {
-        args.extend(["--device".into(), "cpu".into()]);
-    }
-    if a.offline {
-        args.push("--no-setup".into());
-    }
-    args
-}
-
-/// Run `bash diarize_rttm.sh ARGS` with its output shown live (it sets up the Python
-/// environment first when needed).
-fn run_diarize_script(args: &[String]) -> Result<(), String> {
-    let script = find_diarize_script().ok_or_else(|| {
-        "could not find scripts/diarize_rttm.sh (set SUBS_RS_DIARIZE_SCRIPT to its path)"
-            .to_string()
-    })?;
-    let status = Command::new("bash")
-        .arg(&script)
-        .args(args)
-        .stdin(Stdio::null())
-        .status()
-        .map_err(|e| {
-            format!(
-                "could not run bash {} ({e}); diarization needs bash (on Windows: Git Bash or WSL)",
-                script.display()
-            )
-        })?;
-    if status.success() {
-        Ok(())
+/// The diarization job for `media`, mirroring the run's audio track and time range.
+fn diarize_opts(a: &Args, media: &Path, out: &Path, range: TimeRange) -> diarize::RunOpts {
+    let device = if a.cpu && a.diarize_device.eq_ignore_ascii_case("auto") {
+        "cpu".to_string()
     } else {
-        Err(format!("diarization failed ({status})"))
+        a.diarize_device.clone()
+    };
+    diarize::RunOpts {
+        media: media.to_path_buf(),
+        out: out.to_path_buf(),
+        audio_stream: a.audio_stream,
+        range,
+        backend: a.diarize_backend.clone(),
+        min_speakers: a.min_speakers,
+        max_speakers: a.max_speakers,
+        device,
+        model: a.diarize_model.clone(),
+        batch_size: a.diarize_batch_size,
+        cluster_threshold: a.cluster_threshold,
+        llm_url: a.llm_url.clone(),
+        no_unload_llm: a.no_unload_llm,
+        setup: diarize_setup(a),
     }
+}
+
+/// `--diarize-only`: write the RTTM file and stop.
+fn diarize_only(a: &Args) -> Result<(), String> {
+    let media = a.media.as_deref().ok_or("missing <MEDIA> argument")?;
+    if !media.is_file() {
+        return Err(format!("not found: {}", media.display()));
+    }
+    let range = resolve_time_range(a.start.as_deref(), a.duration.as_deref(), a.end.as_deref())?;
+    let out = a
+        .out
+        .clone()
+        .unwrap_or_else(|| media.with_extension("rttm"));
+    diarize::run(&diarize_opts(a, media, &out, range))
 }
 
 /// `--prepare`: check ffmpeg, fetch missing models, and set up diarization with `--diarize`.
 fn prepare(a: &Args) -> Result<(), String> {
-    require_ffmpeg()?;
-    models::ensure_model(Path::new(&a.model), a.offline)?;
+    let ffmpeg = require_ffmpeg(a)?;
+    eprintln!("Using ffmpeg: {}", ffmpeg.display());
+    if a.diarize_only {
+        let b = diarize::backend(&a.diarize_backend)?;
+        diarize::ensure_backend(b, &diarize_setup(a))?;
+        println!("==> {} diarization environment is ready", b.name);
+        return Ok(());
+    }
+    models::ensure_model(Path::new(&a.model), offline(a))?;
     if !a.no_vad {
         let vad = a.vad_model.clone().unwrap_or_else(default_vad_model);
-        match models::ensure_model(Path::new(&vad), a.offline) {
+        match models::ensure_model(Path::new(&vad), offline(a)) {
             Ok(_) => {}
             // Only a VAD model the user asked for is required; the default one is optional.
             Err(e) if a.vad_model.is_some() => return Err(e),
@@ -369,18 +370,9 @@ fn prepare(a: &Args) -> Result<(), String> {
             .display()
     );
     if a.diarize {
-        let mut args = vec![
-            "--setup-only".to_string(),
-            "--backend".into(),
-            a.diarize_backend.clone(),
-        ];
-        if a.cpu {
-            args.extend(["--device".into(), "cpu".into()]);
-        }
-        if a.offline {
-            args.push("--no-setup".into());
-        }
-        run_diarize_script(&args)?;
+        let b = diarize::backend(&a.diarize_backend)?;
+        diarize::ensure_backend(b, &diarize_setup(a))?;
+        println!("==> {} diarization environment is ready", b.name);
     }
     Ok(())
 }
@@ -716,12 +708,13 @@ pub fn filter_cues_by_range(
 
 /// Decode any media to 16 kHz mono f32 samples with ffmpeg (what Whisper expects).
 fn load_audio(
+    ffmpeg: &Path,
     path: &Path,
     audio_stream: Option<usize>,
     normalize_audio: bool,
     range: TimeRange,
 ) -> Result<Vec<f32>, String> {
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::new(ffmpeg);
     cmd.args(["-nostdin", "-loglevel", "error"]);
     if range.start > 0.0 {
         cmd.args(["-ss", &format!("{:.3}", range.start)]);
@@ -742,7 +735,7 @@ fn load_audio(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("could not run ffmpeg ({e}); install it in this container"))?;
+        .map_err(|e| format!("could not run {} ({e})", ffmpeg.display()))?;
     let mut bytes = Vec::new();
     child
         .stdout
@@ -2641,7 +2634,9 @@ fn main() {
     let launch_overhead = read_launch_overhead();
     let a = Args::parse();
     let result = if a.prepare {
-        prepare(&a)
+        prepare(&a) // also covers `--prepare --diarize-only` (diarization setup only)
+    } else if a.diarize_only {
+        diarize_only(&a)
     } else {
         run(&a, launch_overhead, main_t0)
     };
@@ -2747,7 +2742,7 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
             a.diarize_backend,
             rttm.display()
         );
-        run_diarize_script(&diarize_script_args(a, media, &rttm))?;
+        diarize::run(&diarize_opts(a, media, &rttm, range))?;
         Some(rttm)
     } else {
         None
@@ -2822,12 +2817,12 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
         };
         (cues, src, None)
     } else {
-        require_ffmpeg()?;
+        let ffmpeg = require_ffmpeg(a)?;
         let t_fetch = Instant::now();
-        let mut fetched = models::ensure_model(Path::new(&a.model), a.offline)?;
+        let mut fetched = models::ensure_model(Path::new(&a.model), offline(a))?;
         if !a.no_vad {
             let vad_path = a.vad_model.clone().unwrap_or_else(default_vad_model);
-            match models::ensure_model(Path::new(&vad_path), a.offline) {
+            match models::ensure_model(Path::new(&vad_path), offline(a)) {
                 Ok(got) => fetched |= got,
                 Err(e) if a.vad_model.is_some() => return Err(e),
                 Err(e) => eprintln!("  Note: running without VAD speech gating: {e}"),
@@ -2864,7 +2859,7 @@ fn run(a: &Args, launch_overhead: Option<f64>, main_t0: Instant) -> Result<(), S
         } else {
             eprintln!("Reading audio with ffmpeg ...");
         }
-        let audio = load_audio(media, a.audio_stream, a.normalize_audio, range)?;
+        let audio = load_audio(&ffmpeg, media, a.audio_stream, a.normalize_audio, range)?;
         if debug_wav_enabled() {
             let _ = write_wav_mono(Path::new("debug_pass1.wav"), &audio, SAMPLE_RATE as u32);
         }
@@ -3253,7 +3248,7 @@ mod tests {
     }
 
     #[test]
-    fn diarize_script_args_pass_range_backend_and_offline() {
+    fn diarize_opts_pass_range_backend_and_offline() {
         let a = Args::try_parse_from([
             "subs-rs",
             "f.mp4",
@@ -3262,25 +3257,29 @@ mod tests {
             "diarizen",
             "--audio-stream",
             "1",
-            "--start",
-            "00:01:00",
+            "--min-speakers",
+            "2",
             "--cpu",
             "--offline",
         ])
         .unwrap();
-        let args = diarize_script_args(&a, Path::new("f.mp4"), Path::new("f.rttm"));
-        let at = |flag: &str| {
-            args.iter()
-                .position(|x| x == flag)
-                .map(|i| args[i + 1].clone())
+        let range = TimeRange {
+            start: 60.0,
+            duration: Some(30.0),
         };
-        assert_eq!(args[0], "f.mp4");
-        assert_eq!(at("-o").as_deref(), Some("f.rttm"));
-        assert_eq!(at("--backend").as_deref(), Some("diarizen"));
-        assert_eq!(at("--audio-stream").as_deref(), Some("1"));
-        assert_eq!(at("--start").as_deref(), Some("00:01:00"));
-        assert_eq!(at("--device").as_deref(), Some("cpu"));
-        assert!(args.contains(&"--no-setup".to_string()));
+        let o = diarize_opts(&a, Path::new("f.mp4"), Path::new("f.rttm"), range);
+        assert_eq!(o.backend, "diarizen");
+        assert_eq!(o.out, Path::new("f.rttm"));
+        assert_eq!(o.audio_stream, Some(1));
+        assert_eq!(o.range, range);
+        assert_eq!(o.min_speakers, Some(2));
+        assert_eq!(o.device, "cpu");
+        assert!(o.setup.offline && o.setup.cpu);
+
+        let only = Args::try_parse_from(["subs-rs", "f.mp4", "--diarize-only", "-o", "x.rttm"]);
+        assert!(only.unwrap().diarize_only);
+        assert!(Args::try_parse_from(["subs-rs", "--diarize-only", "--prepare"]).is_ok());
+        assert!(Args::try_parse_from(["subs-rs", "f.mp4", "--diarize-only", "--diarize"]).is_err());
     }
 
     #[test]
@@ -4313,7 +4312,14 @@ SPEAKER too short
         ) else {
             return;
         };
-        let audio = load_audio(Path::new(&audio_path), None, false, TimeRange::default()).unwrap();
+        let audio = load_audio(
+            Path::new("ffmpeg"),
+            Path::new(&audio_path),
+            None,
+            false,
+            TimeRange::default(),
+        )
+        .unwrap();
         let speech = detect_speech_vad(&model, &audio, 0.35, 2).unwrap();
         eprintln!("VAD speech: {speech:?}");
         assert!(!speech.is_empty());

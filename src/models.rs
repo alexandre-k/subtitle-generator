@@ -3,7 +3,8 @@
 //! Whisper and Silero VAD `ggml-*.bin` files are downloaded in pure Rust (no `curl`, so this also
 //! works on Windows) to `<file>.part` and renamed into place only once complete, so an interrupted
 //! download never leaves a truncated model behind. A `<file>.lock` file lock keeps two processes
-//! (for example two GUI jobs) from downloading the same file at the same time.
+//! (for example two GUI jobs) from downloading the same file at the same time. The same lock and
+//! download helpers fetch the portable tools (`ffmpeg`, `uv`) and guard diarization setup.
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -98,52 +99,84 @@ pub fn ensure_model(path: &Path, offline: bool) -> Result<bool, String> {
     download_file(&url, path).map(|()| true)
 }
 
+/// An exclusive cross-process lock on `<target>.lock`, released when dropped. The lock file itself
+/// is left in place: deleting it while another process waits on it would let a third process lock
+/// a fresh file and run at the same time.
+pub struct FileLock {
+    _file: File,
+}
+
+/// Lock `<target>.lock` (creating its folder), printing `Waiting for <what> ...` when another
+/// process holds it, then blocking until it is free.
+pub fn lock_for(target: &Path, what: &str) -> Result<FileLock, String> {
+    let dir = parent_dir(target);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "subs-rs".into());
+    let lock_path = dir.join(format!("{name}.lock"));
+    let file = File::create(&lock_path)
+        .map_err(|e| format!("could not create {}: {e}", lock_path.display()))?;
+    if file.try_lock().is_err() {
+        eprintln!("Waiting for {what} to finish ...");
+        file.lock()
+            .map_err(|e| format!("could not lock {}: {e}", lock_path.display()))?;
+    }
+    Ok(FileLock { _file: file })
+}
+
+fn parent_dir(path: &Path) -> PathBuf {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 /// Download `url` to `dest` atomically (`<dest>.part`, then rename), printing progress to stderr.
 /// Another process downloading the same file is waited for through `<dest>.lock`.
 pub fn download_file(url: &str, dest: &Path) -> Result<(), String> {
-    let dir = dest
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
     let name = dest
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "model".into());
-
-    let lock_path = dir.join(format!("{name}.lock"));
-    let lock = File::create(&lock_path)
-        .map_err(|e| format!("could not create {}: {e}", lock_path.display()))?;
-    if lock.try_lock().is_err() {
-        eprintln!("Waiting for another download of {name} to finish ...");
-        lock.lock()
-            .map_err(|e| format!("could not lock {}: {e}", lock_path.display()))?;
-    }
+    let _lock = lock_for(dest, &format!("another download of {name}"))?;
     if is_present(dest) {
         return Ok(()); // the other process finished it
     }
-
-    let part = dir.join(format!("{name}.part"));
-    let result = download_to_part(url, &part, &name).and_then(|()| {
+    let part = parent_dir(dest).join(format!("{name}.part"));
+    let result = download_to_part(url, &part, &name, None).and_then(|()| {
         std::fs::rename(&part, dest)
             .map_err(|e| format!("could not move {} into place: {e}", part.display()))
     });
     if result.is_err() {
         let _ = std::fs::remove_file(&part);
     }
-    drop(lock);
-    let _ = std::fs::remove_file(&lock_path);
     result
 }
 
-fn download_to_part(url: &str, part: &Path, name: &str) -> Result<(), String> {
-    let client = reqwest::blocking::Client::builder()
+/// HTTP client for downloads: a connect timeout but no overall deadline (large files).
+pub fn http_client() -> Result<reqwest::blocking::Client, String> {
+    reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(20))
-        .timeout(None::<Duration>) // large models: no overall deadline, only a connect timeout
+        .timeout(None::<Duration>)
+        .user_agent(concat!("subs-rs/", env!("CARGO_PKG_VERSION")))
         .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
+        .map_err(|e| format!("HTTP client error: {e}"))
+}
+
+/// Stream `url` into `part` with progress lines; with `sha256`, the file must match that hex
+/// digest. The caller renames `part` into place (or removes it on error).
+pub fn download_to_part(
+    url: &str,
+    part: &Path,
+    name: &str,
+    sha256: Option<&str>,
+) -> Result<(), String> {
+    use sha2::Digest;
+    let mut hasher = sha256.map(|_| sha2::Sha256::new());
+    let client = http_client()?;
     let mut resp = client
         .get(url)
         .send()
@@ -172,6 +205,9 @@ fn download_to_part(url: &str, part: &Path, name: &str) -> Result<(), String> {
         }
         file.write_all(&buf[..n])
             .map_err(|e| format!("could not write {}: {e}", part.display()))?;
+        if let Some(h) = hasher.as_mut() {
+            h.update(&buf[..n]);
+        }
         done += n as u64;
         if let Some(line) = progress.line(done, total) {
             eprintln!("{line}");
@@ -183,6 +219,14 @@ fn download_to_part(url: &str, part: &Path, name: &str) -> Result<(), String> {
                 "download of {name} incomplete: got {} of {}",
                 fmt_mb(done),
                 fmt_mb(t)
+            ));
+        }
+    }
+    if let (Some(h), Some(want)) = (hasher, sha256) {
+        let got: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if !got.eq_ignore_ascii_case(want.trim()) {
+            return Err(format!(
+                "download of {name} is corrupt: SHA-256 {got} does not match {want}"
             ));
         }
     }
@@ -237,7 +281,7 @@ impl Progress {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::BufRead;
     use std::net::TcpListener;
@@ -284,7 +328,7 @@ mod tests {
     }
 
     /// Serves `body` (or a 404) once per connection on a local port.
-    fn serve(status: &'static str, body: Vec<u8>, conns: usize) -> String {
+    pub(crate) fn serve(status: &'static str, body: Vec<u8>, conns: usize) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || {
@@ -316,7 +360,12 @@ mod tests {
         download_file(&format!("{url}/ggml-test.bin"), &dest).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), body);
         assert!(!dir.join("ggml-test.bin.part").exists());
-        assert!(!dir.join("ggml-test.bin.lock").exists());
+
+        // A wrong checksum is rejected.
+        let url = serve("200 OK", body.clone(), 1);
+        let part = dir.join("check.part");
+        let err = download_to_part(&format!("{url}/x"), &part, "x", Some("00")).unwrap_err();
+        assert!(err.contains("SHA-256"), "{err}");
 
         // Present file: ensure_model does nothing, even offline.
         assert!(!ensure_model(&dest, true).unwrap());

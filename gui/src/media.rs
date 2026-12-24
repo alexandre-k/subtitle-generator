@@ -84,6 +84,129 @@ pub fn classify_file_kind(path: &Path) -> &'static str {
     }
 }
 
+fn audio_track(
+    index: usize,
+    codec: String,
+    channels: u32,
+    channel_layout: String,
+    sample_rate_hz: Option<f64>,
+    language: Option<String>,
+    title: Option<String>,
+) -> AudioTrackInfo {
+    let sample_rate = sample_rate_hz
+        .map(|hz| {
+            if hz >= 1000.0 {
+                format!("{:.1} kHz", hz / 1000.0).replace(".0 kHz", " kHz")
+            } else {
+                format!("{hz:.0} Hz")
+            }
+        })
+        .unwrap_or_else(|| "unknown".into());
+    let lang_or_title = match (&language, &title) {
+        (Some(l), Some(t)) => format!("{l} · {t}"),
+        (Some(l), None) => l.clone(),
+        (None, Some(t)) => t.clone(),
+        (None, None) => "Audio".into(),
+    };
+    let label =
+        format!("Track {index} · {lang_or_title} ({codec} {channel_layout} · {sample_rate})");
+    AudioTrackInfo {
+        index,
+        codec,
+        channels,
+        channel_layout,
+        sample_rate,
+        language,
+        title,
+        label,
+    }
+}
+
+/// Duration and audio tracks from `ffmpeg -hide_banner -i <file>` (its stderr), for when
+/// `ffprobe` is not installed (the static ffmpeg that subs-rs downloads comes without it).
+pub fn parse_ffmpeg_info(stderr: &str) -> (Option<f64>, Vec<AudioTrackInfo>) {
+    let duration = stderr.lines().find_map(|l| {
+        let rest = l.trim().strip_prefix("Duration:")?.trim();
+        let hms = rest.split(',').next()?.trim();
+        let mut parts = hms.split(':');
+        let (h, m, sec) = (parts.next()?, parts.next()?, parts.next()?);
+        let d = h.parse::<f64>().ok()? * 3600.0
+            + m.parse::<f64>().ok()? * 60.0
+            + sec.parse::<f64>().ok()?;
+        (d > 0.0).then_some(d)
+    });
+    let mut tracks: Vec<AudioTrackInfo> = Vec::new();
+    let lines: Vec<&str> = stderr.lines().collect();
+    for (i, l) in lines.iter().enumerate() {
+        let t = l.trim();
+        let Some(pos) = t.find(": Audio: ").filter(|_| t.starts_with("Stream #")) else {
+            continue;
+        };
+        let head = &t[..pos];
+        let language = head
+            .find('(')
+            .and_then(|a| head[a + 1..].split(')').next())
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && *l != "und")
+            .map(str::to_string);
+        let fields: Vec<&str> = t[pos + ": Audio: ".len()..].split(", ").collect();
+        let codec = fields
+            .first()
+            .and_then(|c| c.split_whitespace().next())
+            .unwrap_or("audio")
+            .to_uppercase();
+        let rate = fields
+            .iter()
+            .find_map(|f| f.trim().strip_suffix(" Hz")?.trim().parse::<f64>().ok());
+        let layout = fields
+            .iter()
+            .skip_while(|f| !f.trim().ends_with(" Hz"))
+            .nth(1)
+            .map(|f| f.trim().to_string())
+            .unwrap_or_else(|| "2ch".into());
+        let channels = match layout.as_str() {
+            "mono" => 1,
+            "stereo" => 2,
+            l if l.starts_with("5.1") => 6,
+            l if l.starts_with("7.1") => 8,
+            l => l.trim_end_matches(" channels").parse().unwrap_or(2),
+        };
+        // Stream metadata follows as indented `key : value` lines.
+        let title = lines[i + 1..]
+            .iter()
+            .take_while(|m| !m.trim_start().starts_with("Stream #"))
+            .find_map(|m| {
+                let (k, v) = m.split_once(':')?;
+                (k.trim() == "title").then(|| v.trim().to_string())
+            })
+            .filter(|t| !t.is_empty());
+        tracks.push(audio_track(
+            tracks.len(),
+            codec,
+            channels,
+            layout,
+            rate,
+            language,
+            title,
+        ));
+    }
+    (duration, tracks)
+}
+
+/// A program on `PATH`, else the copy `subs-rs` downloads into `<cache>/subs-rs/bin`.
+pub fn find_program(name: &str) -> Option<PathBuf> {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    if let Some(p) = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|d| d.join(&file))
+            .find(|p| p.is_file())
+    }) {
+        return Some(p);
+    }
+    let cached = dirs::cache_dir()?.join("subs-rs").join("bin").join(&file);
+    cached.is_file().then_some(cached)
+}
+
 pub fn parse_ffprobe_json(raw: &str) -> (Option<f64>, Vec<AudioTrackInfo>) {
     let Ok(v) = serde_json::from_str::<Value>(raw) else {
         return (None, Vec::new());
@@ -119,15 +242,7 @@ pub fn parse_ffprobe_json(raw: &str) -> (Option<f64>, Vec<AudioTrackInfo>) {
             let sample_rate = s
                 .get("sample_rate")
                 .and_then(Value::as_str)
-                .and_then(|r| r.parse::<f64>().ok())
-                .map(|hz| {
-                    if hz >= 1000.0 {
-                        format!("{:.1} kHz", hz / 1000.0).replace(".0 kHz", " kHz")
-                    } else {
-                        format!("{hz:.0} Hz")
-                    }
-                })
-                .unwrap_or_else(|| "unknown".into());
+                .and_then(|r| r.parse::<f64>().ok());
             let tags = s.get("tags");
             let language = tags
                 .and_then(|t| t.get("language"))
@@ -140,26 +255,15 @@ pub fn parse_ffprobe_json(raw: &str) -> (Option<f64>, Vec<AudioTrackInfo>) {
                 .map(|t| t.trim().to_string())
                 .filter(|t| !t.is_empty());
 
-            let lang_or_title = match (&language, &title) {
-                (Some(l), Some(t)) => format!("{l} · {t}"),
-                (Some(l), None) => l.clone(),
-                (None, Some(t)) => t.clone(),
-                (None, None) => "Audio".into(),
-            };
-            let label = format!(
-                "Track {audio_idx} · {lang_or_title} ({codec} {channel_layout} · {sample_rate})"
-            );
-
-            tracks.push(AudioTrackInfo {
-                index: audio_idx,
+            tracks.push(audio_track(
+                audio_idx,
                 codec,
                 channels,
                 channel_layout,
                 sample_rate,
                 language,
                 title,
-                label,
-            });
+            ));
             audio_idx += 1;
         }
     }
@@ -262,24 +366,38 @@ pub async fn probe_media(path: &Path, default_cps: f64) -> Result<MediaProbeResu
         });
     }
 
-    let (duration_secs, audio_tracks) = match Command::new("ffprobe")
-        .args([
-            "-v",
-            "quiet",
-            "-print_format",
-            "json",
-            "-show_format",
-            "-show_streams",
-        ])
-        .arg(&canonical)
-        .output()
-        .await
-    {
-        Ok(out) if out.status.success() => {
-            parse_ffprobe_json(&String::from_utf8_lossy(&out.stdout))
-        }
-        _ => (None, Vec::new()),
-    };
+    let (duration_secs, audio_tracks) =
+        match Command::new(find_program("ffprobe").unwrap_or_else(|| PathBuf::from("ffprobe")))
+            .args([
+                "-v",
+                "quiet",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+            ])
+            .arg(&canonical)
+            .output()
+            .await
+        {
+            Ok(out) if out.status.success() => {
+                parse_ffprobe_json(&String::from_utf8_lossy(&out.stdout))
+            }
+            // No ffprobe: read the same facts from `ffmpeg -i` (which exits non-zero without an output).
+            _ => match find_program("ffmpeg") {
+                Some(ffmpeg) => match Command::new(ffmpeg)
+                    .arg("-hide_banner")
+                    .arg("-i")
+                    .arg(&canonical)
+                    .output()
+                    .await
+                {
+                    Ok(out) => parse_ffmpeg_info(&String::from_utf8_lossy(&out.stderr)),
+                    Err(_) => (None, Vec::new()),
+                },
+                None => (None, Vec::new()),
+            },
+        };
 
     let (companion_srt, companion_translated, companion_rttm) = discover_companions(&canonical);
     let duration_display = duration_secs
@@ -307,9 +425,7 @@ pub fn list_directory(
     fallback_dir: &Path,
 ) -> Result<DirListing, String> {
     let dir = match requested.map(str::trim).filter(|s| !s.is_empty()) {
-        Some("~") => std::env::var("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| fallback_dir.to_path_buf()),
+        Some("~") => dirs::home_dir().unwrap_or_else(|| fallback_dir.to_path_buf()),
         Some(p) => PathBuf::from(p),
         None => fallback_dir.to_path_buf(),
     };
@@ -442,7 +558,7 @@ pub fn resolve_uploads_dir(
 
 pub fn default_uploads_dir() -> PathBuf {
     let xdg_videos = std::env::var("XDG_VIDEOS_DIR").ok();
-    let home = std::env::var("HOME").ok();
+    let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned());
     let user_dirs = home
         .as_deref()
         .and_then(|h| std::fs::read_to_string(Path::new(h).join(".config/user-dirs.dirs")).ok());
@@ -459,6 +575,22 @@ pub async fn create_upload_dest(dir: &Path, filename: &str) -> Result<PathBuf, S
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ffmpeg_info_gives_duration_and_tracks_without_ffprobe() {
+        let stderr = "Input #0, matroska,webm, from 'film.mkv':\n  Duration: 01:41:14.50, start: 0.000000, bitrate: 4000 kb/s\n  Stream #0:0: Video: h264 (High), yuv420p, 1920x1080\n  Stream #0:1(fre): Audio: eac3, 48000 Hz, 5.1(side), fltp, 640 kb/s (default)\n    Metadata:\n      title           : VF\n  Stream #0:2(eng): Audio: aac (LC), 44100 Hz, stereo, fltp\n";
+        let (dur, tracks) = super::parse_ffmpeg_info(stderr);
+        assert_eq!(dur, Some(6074.5));
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].codec, "EAC3");
+        assert_eq!(tracks[0].channels, 6);
+        assert_eq!(tracks[0].language.as_deref(), Some("fre"));
+        assert_eq!(tracks[0].title.as_deref(), Some("VF"));
+        assert_eq!(tracks[1].index, 1);
+        assert_eq!(tracks[1].sample_rate, "44.1 kHz");
+        assert_eq!(tracks[1].title, None);
+        assert!(tracks[1].label.starts_with("Track 1 · eng (AAC stereo"));
+    }
+
     use super::*;
 
     #[test]

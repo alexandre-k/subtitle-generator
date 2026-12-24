@@ -74,8 +74,8 @@ Given `--llm-url` (default `$LLM_URL` or `http://127.0.0.1:${LLM_PORT:-9931}/v1`
 - `--pause-llm`: Also pause local `llama-swap` while Whisper runs on GPU (resumes automatically when Whisper drops its context). Useful if another client (such as `llm tui`) might send chat requests while a long video is transcribing.
 - `--unload-llm-after`: Immediately unload local `llama-swap` models after `--to` translation finishes.
 
-### `scripts/diarize_rttm.sh`
-- *(Default on `--device auto|cuda|mps`)* Acquires the shared GPU lock and unloads local `llama-swap` before PyTorch loads.
+### Diarization (`subs-rs --diarize` / `--diarize-only`, and the `scripts/diarize_rttm.sh` wrapper)
+- *(Default on `--diarize-device auto|cuda|mps`, GPU backends)* Acquires the shared GPU lock (from Rust, on every OS) and unloads local `llama-swap` before PyTorch loads, then releases it before Whisper takes it.
 - `--llm-url <URL>`: Override the local `llama-swap` URL (default `$LLM_URL` or `http://127.0.0.1:${LLM_PORT:-9931}`).
 - `--no-unload-llm`: Skip unloading `llama-swap`.
 

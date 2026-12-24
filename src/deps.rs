@@ -1,6 +1,10 @@
-//! Runtime checks for external tools, with install steps for the user's OS.
+//! Runtime checks for external tools, with install steps for the user's OS, and the `ffmpeg`
+//! subs-rs uses: the system one when it can decode `eac3`, else a static build it downloads once
+//! (see `tools.rs`).
 
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 /// What `ffmpeg -decoders` showed.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -10,9 +14,10 @@ pub enum FfmpegStatus {
     Ok,
 }
 
-/// Check that `ffmpeg` runs and has the `eac3` (Dolby Digital Plus) decoder that many films use.
-pub fn check_ffmpeg() -> FfmpegStatus {
-    let out = Command::new("ffmpeg")
+/// Check that the `ffmpeg` at `program` runs and has the `eac3` (Dolby Digital Plus) decoder that
+/// many films use.
+pub fn check_ffmpeg_at(program: &Path) -> FfmpegStatus {
+    let out = Command::new(program)
         .args(["-hide_banner", "-decoders"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -26,6 +31,91 @@ pub fn check_ffmpeg() -> FfmpegStatus {
             }
         }
         _ => FfmpegStatus::Missing,
+    }
+}
+
+/// The `ffmpeg` every step of this run uses (Whisper's audio decoding and diarization), resolved
+/// once: see `resolve_ffmpeg_with`.
+pub fn resolve_ffmpeg(offline: bool) -> Result<PathBuf, String> {
+    static RESOLVED: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    RESOLVED
+        .get_or_init(|| {
+            if let Some(p) = std::env::var_os("SUBS_RS_FFMPEG").filter(|p| !p.is_empty()) {
+                return Ok(PathBuf::from(p));
+            }
+            let offline = offline || crate::tools::offline_env();
+            resolve_ffmpeg_with(
+                crate::tools::find_on_path("ffmpeg"),
+                &crate::tools::cached_path(&crate::tools::FFMPEG),
+                offline,
+                detect_platform(),
+                |dest| crate::tools::fetch(&crate::tools::FFMPEG, dest),
+            )
+        })
+        .clone()
+}
+
+/// Pick `ffmpeg`: the system one (`system`, from `PATH`) when it decodes `eac3`, else the
+/// downloaded static build at `cached`, fetched with `download` when it is missing (never with
+/// `offline`). Falls back to a system `ffmpeg` without `eac3`, with a warning, when the download is
+/// not possible; with no `ffmpeg` at all the error gives the install steps for `platform`.
+pub fn resolve_ffmpeg_with(
+    system: Option<PathBuf>,
+    cached: &Path,
+    offline: bool,
+    platform: Platform,
+    download: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<PathBuf, String> {
+    let system_status = system.as_deref().map(check_ffmpeg_at);
+    if system_status == Some(FfmpegStatus::Ok) {
+        return Ok(system.unwrap());
+    }
+    if crate::models::is_present(cached) && check_ffmpeg_at(cached) == FfmpegStatus::Ok {
+        return Ok(cached.to_path_buf());
+    }
+    let usable_system = system.filter(|_| system_status == Some(FfmpegStatus::NoEac3));
+    let fallback = |why: String| -> Result<PathBuf, String> {
+        match &usable_system {
+            Some(p) => {
+                eprintln!(
+                    "subs-rs: warning: {why}; using {} without the eac3 decoder (Dolby Digital Plus \
+                     tracks will fail). {}",
+                    p.display(),
+                    ffmpeg_install_hint(platform, true)
+                );
+                Ok(p.clone())
+            }
+            None => Err(format!("{why}. {}", ffmpeg_install_hint(platform, false))),
+        }
+    };
+    if offline {
+        return fallback(format!(
+            "no ffmpeg with the eac3 decoder found and --offline is set (it would be downloaded \
+             to {})",
+            cached.display()
+        ));
+    }
+    if usable_system.is_some() {
+        eprintln!(
+            "The system ffmpeg has no eac3 (Dolby Digital Plus) decoder; downloading a static \
+             ffmpeg with full codecs (one time) ..."
+        );
+    } else {
+        eprintln!("ffmpeg not found; downloading a static ffmpeg with full codecs (one time) ...");
+    }
+    match download(cached) {
+        Ok(()) => match check_ffmpeg_at(cached) {
+            FfmpegStatus::Ok => Ok(cached.to_path_buf()),
+            FfmpegStatus::NoEac3 if usable_system.is_none() => {
+                eprintln!("subs-rs: warning: the downloaded ffmpeg has no eac3 decoder");
+                Ok(cached.to_path_buf())
+            }
+            _ => fallback(format!(
+                "the downloaded ffmpeg at {} does not run",
+                cached.display()
+            )),
+        },
+        Err(e) => fallback(format!("could not download ffmpeg: {e}")),
     }
 }
 
@@ -180,5 +270,74 @@ mod tests {
             ffmpeg_install_hint(Platform::Windows, false).contains("winget install Gyan.FFmpeg")
         );
         assert!(ffmpeg_install_hint(Platform::Windows, false).starts_with("ffmpeg was not found"));
+    }
+
+    /// A stand-in `ffmpeg` script whose `-decoders` listing has `eac3` or not.
+    #[cfg(unix)]
+    fn fake_ffmpeg(path: &Path, with_eac3: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let decoders = if with_eac3 {
+            " A....D ac3   ATSC A/52A (AC-3)\n A....D eac3  ATSC A/52B (AC-3, E-AC-3)"
+        } else {
+            " A....D ac3   ATSC A/52A (AC-3)"
+        };
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("#!/bin/sh\nprintf '%b\\n' '{decoders}'\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ffmpeg_resolution_prefers_system_with_eac3_else_downloads() {
+        let dir = std::env::temp_dir().join(format!("subs-rs-ffmpeg-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let good = dir.join("sys-good/ffmpeg");
+        let free = dir.join("sys-free/ffmpeg");
+        fake_ffmpeg(&good, true);
+        fake_ffmpeg(&free, false);
+        assert_eq!(check_ffmpeg_at(&good), FfmpegStatus::Ok);
+        assert_eq!(check_ffmpeg_at(&free), FfmpegStatus::NoEac3);
+        assert_eq!(check_ffmpeg_at(&dir.join("none")), FfmpegStatus::Missing);
+        let never = |_: &Path| -> Result<(), String> { panic!("must not download") };
+        let p = Platform::Fedora;
+
+        // System ffmpeg with eac3: used as is, no download.
+        let cached = dir.join("cache/ffmpeg");
+        let got = resolve_ffmpeg_with(Some(good.clone()), &cached, false, p, never).unwrap();
+        assert_eq!(got, good);
+
+        // System ffmpeg without eac3 (Fedora's ffmpeg-free): the static build is fetched.
+        let mut fetched = false;
+        let got = resolve_ffmpeg_with(Some(free.clone()), &cached, false, p, |dest| {
+            fetched = true;
+            fake_ffmpeg(dest, true);
+            Ok(())
+        })
+        .unwrap();
+        assert!(fetched);
+        assert_eq!(got, cached);
+        // Next run: the cached copy is used, even offline.
+        let got = resolve_ffmpeg_with(Some(free.clone()), &cached, true, p, never).unwrap();
+        assert_eq!(got, cached);
+
+        // Offline with no cached copy: a system ffmpeg without eac3 still works (with a warning)...
+        let empty = dir.join("cache2/ffmpeg");
+        let got = resolve_ffmpeg_with(Some(free.clone()), &empty, true, p, never).unwrap();
+        assert_eq!(got, free);
+        // ...and with no ffmpeg at all it fails with the install steps.
+        let err = resolve_ffmpeg_with(None, &empty, true, p, never).unwrap_err();
+        assert!(err.contains("--offline"), "{err}");
+        assert!(
+            err.contains("sudo dnf install ffmpeg-free libavcodec-freeworld"),
+            "{err}"
+        );
+
+        // A failed download falls back to the install steps too.
+        let err = resolve_ffmpeg_with(None, &empty, false, Platform::Debian, |_| {
+            Err("network down".into())
+        })
+        .unwrap_err();
+        assert!(err.contains("network down") && err.contains("sudo apt install ffmpeg"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
