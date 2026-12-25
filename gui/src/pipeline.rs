@@ -1026,8 +1026,17 @@ impl PipelineManager {
                     cmd.args(["--prepare", "--model", model_path.as_str()])
                         .stdout(Stdio::piped())
                         .stderr(Stdio::piped());
-                    match run_streaming_command(cmd, t0, &state_arc, &events_tx, &mut cancel_rx)
-                        .await
+                    let preview = log_preview(&cmd);
+                    match run_streaming_command(
+                        cmd,
+                        "setup",
+                        &preview,
+                        t0,
+                        &state_arc,
+                        &events_tx,
+                        &mut cancel_rx,
+                    )
+                    .await
                     {
                         CommandOutcome::Success => setup.models_ready.push(model_path),
                         CommandOutcome::Cancelled => cancelled = true,
@@ -1050,8 +1059,17 @@ impl PipelineManager {
                         build_diarize_setup_args(&req),
                     );
                     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-                    match run_streaming_command(cmd, t0, &state_arc, &events_tx, &mut cancel_rx)
-                        .await
+                    let preview = log_preview(&cmd);
+                    match run_streaming_command(
+                        cmd,
+                        "diarize-setup",
+                        &preview,
+                        t0,
+                        &state_arc,
+                        &events_tx,
+                        &mut cancel_rx,
+                    )
+                    .await
                     {
                         CommandOutcome::Success => setup.diarize_ready.push(backend),
                         CommandOutcome::Cancelled => cancelled = true,
@@ -1083,10 +1101,9 @@ impl PipelineManager {
                     cmd.env("HF_TOKEN", tok);
                 }
 
-                let mut diar_cmd_args = Vec::with_capacity(diar_args.len() + 1);
-                diar_cmd_args.push(diarize_script.to_string_lossy().into_owned());
-                diar_cmd_args.extend(diar_args.iter().cloned());
-                let diar_preview = format_command_for_log("bash", &diar_cmd_args);
+                // Log the command that actually runs: `subs-rs --diarize-only ...`, or
+                // `bash <script> ...` with --diarize-script.
+                let diar_preview = log_preview(&cmd);
 
                 match run_streaming_command(
                     cmd,
@@ -1229,6 +1246,17 @@ enum CommandOutcome {
     Success,
     Cancelled,
     Failed(String),
+}
+
+/// `format_command_for_log` for a command that is ready to run (its program and arguments).
+fn log_preview(cmd: &Command) -> String {
+    let std_cmd = cmd.as_std();
+    let program = std_cmd.get_program().to_string_lossy().into_owned();
+    let args: Vec<String> = std_cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    format_command_for_log(&program, &args)
 }
 
 fn format_command_for_log(program: &str, args: &[String]) -> String {
@@ -1652,6 +1680,19 @@ mod tests {
 
         parse_cli_line(&mut st, "-> /movies/a.ja.srt");
         assert_eq!(st.output_srt_path.as_deref(), Some("/movies/a.ja.srt"));
+    }
+
+    #[test]
+    fn log_preview_shows_the_real_diarize_command() {
+        let req: PipelineRequest = serde_json::from_str(r#"{"media_path":"/m/film.mp4"}"#).unwrap();
+        let args = build_diarize_args(&req, Path::new("/m/film.rttm"));
+        let cmd = diarize_command(Path::new("/bin/subs-rs"), None, args.clone());
+        assert!(log_preview(&cmd).starts_with("/bin/subs-rs --diarize-only /m/film.mp4"));
+        let cmd = diarize_command(Path::new("/bin/subs-rs"), Some(Path::new("d.sh")), args);
+        assert!(log_preview(&cmd).starts_with("bash d.sh /m/film.mp4 -o /m/film.rttm"));
+        let mut cmd = Command::new("subs-rs");
+        cmd.args(["--llm-key", "sk-secret"]);
+        assert_eq!(log_preview(&cmd), "subs-rs --llm-key ***");
     }
 
     #[test]
