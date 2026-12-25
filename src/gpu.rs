@@ -425,8 +425,16 @@ mod tests {
             Err(std::fs::TryLockError::WouldBlock)
         ));
         drop(f1);
-        f2.try_lock()
-            .expect("second lock succeeds after first drops");
+        // Tests that spawn processes run in parallel: a child forked in that instant briefly
+        // shares the first handle until it execs, so allow a short wait for the release.
+        let t0 = std::time::Instant::now();
+        while f2.try_lock().is_err() {
+            assert!(
+                t0.elapsed() < std::time::Duration::from_secs(5),
+                "second lock succeeds after first drops"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         drop(f2);
         let _ = std::fs::remove_file(&tmp);
     }
