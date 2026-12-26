@@ -24,3 +24,5 @@ rustc-ice-*.txt
 #.idea/
 =======
 target/
+dist/
+packaging/flatpak/stage/

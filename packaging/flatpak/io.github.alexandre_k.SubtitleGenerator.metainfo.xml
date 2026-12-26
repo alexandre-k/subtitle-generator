@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.alexandre_k.SubtitleGenerator</id>
+  <name>SubMaker (subs-rs)</name>
+  <summary>Generate and translate video subtitles locally</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      SubMaker (subs-rs) turns any video, audio file, or existing .srt into properly timed,
+      readable subtitles locally using whisper.cpp (Vulkan GPU or CPU) and optional
+      OpenAI-compatible LLM translation.
+    </p>
+    <ul>
+      <li>Local Whisper transcription with Silero VAD filtering</li>
+      <li>Optional speaker diarization (Nemotron / RTTM)</li>
+      <li>Subtitle translation and movie reading-speed shortening</li>
+      <li>Built-in web studio UI opened automatically in your browser</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.alexandre_k.SubtitleGenerator.desktop</launchable>
+  <url type="homepage">https://github.com/alexandre-k/subtitle-generator</url>
+  <url type="bugtracker">https://github.com/alexandre-k/subtitle-generator/issues</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-26"/>
+  </releases>
+</component>

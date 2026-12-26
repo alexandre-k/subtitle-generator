@@ -44,8 +44,14 @@ pub fn resolve_ffmpeg(offline: bool) -> Result<PathBuf, String> {
                 return Ok(PathBuf::from(p));
             }
             let offline = offline || crate::tools::offline_env();
+            let system_or_bundled = crate::tools::find_on_path("ffmpeg").or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(|d| d.join(crate::tools::exe_name("ffmpeg"))))
+                    .filter(|p| p.is_file())
+            });
             resolve_ffmpeg_with(
-                crate::tools::find_on_path("ffmpeg"),
+                system_or_bundled,
                 &crate::tools::cached_path(&crate::tools::FFMPEG),
                 offline,
                 detect_platform(),

@@ -203,6 +203,13 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
     }) {
         return Some(p);
     }
+    if let Some(beside) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join(&file)))
+        .filter(|p| p.is_file())
+    {
+        return Some(beside);
+    }
     let cached = dirs::cache_dir()?.join("subs-rs").join("bin").join(&file);
     cached.is_file().then_some(cached)
 }

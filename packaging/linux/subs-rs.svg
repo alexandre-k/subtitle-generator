@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#312e81"/>
+      <stop offset="100%" stop-color="#1e1b4b"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="none" stroke="#6366f1" stroke-opacity="0.35" stroke-width="2"/>
+  <!-- Waveform / play motif -->
+  <rect x="34" y="38" width="8" height="24" rx="4" fill="url(#accent)"/>
+  <rect x="48" y="28" width="8" height="44" rx="4" fill="url(#accent)"/>
+  <rect x="62" y="34" width="8" height="32" rx="4" fill="url(#accent)"/>
+  <rect x="76" y="24" width="8" height="52" rx="4" fill="url(#accent)"/>
+  <rect x="90" y="40" width="8" height="20" rx="4" fill="url(#accent)"/>
+  <!-- Subtitle bars -->
+  <rect x="24" y="84" width="80" height="10" rx="5" fill="#f8fafc"/>
+  <rect x="36" y="100" width="56" height="8" rx="4" fill="#cbd5e1"/>
+</svg>

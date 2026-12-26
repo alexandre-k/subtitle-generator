@@ -2,7 +2,7 @@ use crate::media::{create_upload_dest, list_directory, probe_media};
 use crate::pipeline::{PipelineManager, PipelineRequest, ServerEvent};
 use crate::srt::{
     build_paired_cue, default_cps_for_lang, pair_cues, parse_srt, render_export,
-    suggest_export_filename, ExportOptions, PairedCue,
+    suggest_export_filename, ExportOptions, PairedCue, TrackSelection,
 };
 use crate::system::{
     build_model_registry, download_whisper_model, pause_llm, query_gpu_telemetry,
@@ -500,24 +500,68 @@ async fn api_subtitles_update(
     State(state): State<AppState>,
     Json(req): Json<UpdateCueReq>,
 ) -> Response {
-    let mut subs = state.subtitles.write().await;
-    let target_cps = req.cps.unwrap_or(subs.target_cps.max(1.0));
-    let Some(pos) = subs.cues.iter().position(|c| c.index == req.index) else {
-        return json_err(
-            StatusCode::NOT_FOUND,
-            format!("cue {} not found", req.index),
+    let (updated, disk_writes) = {
+        let mut subs = state.subtitles.write().await;
+        let target_cps = req.cps.unwrap_or(subs.target_cps.max(1.0));
+        let Some(pos) = subs.cues.iter().position(|c| c.index == req.index) else {
+            return json_err(
+                StatusCode::NOT_FOUND,
+                format!("cue {} not found", req.index),
+            );
+        };
+        let old = subs.cues[pos].clone();
+        let source_edited = req.source_text.is_some();
+        let translated_edited = req.translated_text.is_some();
+        let updated = build_paired_cue(
+            old.index,
+            old.start,
+            old.end,
+            req.source_text.or(old.source_text),
+            req.translated_text.or(old.translated_text),
+            target_cps,
         );
+        subs.cues[pos] = updated.clone();
+
+        let mut writes: Vec<(String, Vec<u8>)> = Vec::new();
+        if source_edited {
+            if let Some(ref src_path) = subs.source_srt_path {
+                let res = render_export(
+                    &subs.cues,
+                    &ExportOptions {
+                        track: TrackSelection::Source,
+                        ..ExportOptions::default()
+                    },
+                );
+                writes.push((src_path.clone(), res.bytes));
+            }
+        }
+        if translated_edited || source_edited {
+            if let Some(ref out_path) = subs.output_srt_path {
+                if subs.source_srt_path.as_deref() != Some(out_path.as_str()) || translated_edited {
+                    let has_trans = subs.cues.iter().any(|c| c.translated_text.is_some());
+                    let track = if has_trans {
+                        TrackSelection::Translated
+                    } else {
+                        TrackSelection::Source
+                    };
+                    let res = render_export(
+                        &subs.cues,
+                        &ExportOptions {
+                            track,
+                            ..ExportOptions::default()
+                        },
+                    );
+                    writes.push((out_path.clone(), res.bytes));
+                }
+            }
+        }
+        (updated, writes)
     };
-    let old = subs.cues[pos].clone();
-    let updated = build_paired_cue(
-        old.index,
-        old.start,
-        old.end,
-        req.source_text.or(old.source_text),
-        req.translated_text.or(old.translated_text),
-        target_cps,
-    );
-    subs.cues[pos] = updated.clone();
+    for (path, bytes) in disk_writes {
+        if let Err(e) = tokio::fs::write(&path, &bytes).await {
+            eprintln!("subs-rs-gui: failed to auto-save {path}: {e}");
+        }
+    }
     Json(updated).into_response()
 }
 
@@ -896,6 +940,51 @@ mod tests {
         }
 
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[tokio::test]
+    async fn subtitles_update_auto_saves_to_output_srt_path() {
+        let dir = std::env::temp_dir().join(format!("subs_gui_autosave_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let out_srt = dir.join("movie.ja.srt");
+        std::fs::write(&out_srt, "1\n00:00:01,000 --> 00:00:03,000\n古い字幕\n\n").unwrap();
+
+        let state = test_state();
+        {
+            let mut subs = state.subtitles.write().await;
+            subs.output_srt_path = Some(out_srt.to_string_lossy().into_owned());
+            subs.cues = vec![build_paired_cue(
+                1,
+                1.0,
+                3.0,
+                Some("Old line".into()),
+                Some("古い字幕".into()),
+                6.0,
+            )];
+        }
+
+        let app = build_router(state);
+        let body = serde_json::to_vec(&json!({
+            "index": 1,
+            "translated_text": "新しい字幕"
+        }))
+        .unwrap();
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/subtitles/update")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let disk = std::fs::read_to_string(&out_srt).unwrap();
+        assert!(disk.contains("新しい字幕"), "got: {disk}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

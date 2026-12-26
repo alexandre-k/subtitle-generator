@@ -1,0 +1,42 @@
+app-id: io.github.alexandre_k.SubtitleGenerator
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: subs-rs-gui
+finish-args:
+  # Download Whisper/VAD/diarization models on first run and talk to local/remote LLMs
+  - --share=network
+  - --share=ipc
+  # Desktop / xdg-open portal integration
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Vulkan GPU acceleration (NVIDIA, AMD, Intel)
+  - --device=dri
+  # Access user media files and output .srt subtitles
+  - --filesystem=home
+  - --filesystem=xdg-videos
+  - --filesystem=xdg-download
+
+modules:
+  - name: subs-rs
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 subs-rs /app/bin/subs-rs
+      - install -Dm755 subs-rs-gui /app/bin/subs-rs-gui
+      - install -Dm755 ffmpeg /app/bin/ffmpeg
+      - install -Dm644 io.github.alexandre_k.SubtitleGenerator.desktop /app/share/applications/io.github.alexandre_k.SubtitleGenerator.desktop
+      - install -Dm644 io.github.alexandre_k.SubtitleGenerator.metainfo.xml /app/share/metainfo/io.github.alexandre_k.SubtitleGenerator.metainfo.xml
+      - install -Dm644 subs-rs.svg /app/share/icons/hicolor/scalable/apps/io.github.alexandre_k.SubtitleGenerator.svg
+    sources:
+      - type: file
+        path: stage/subs-rs
+      - type: file
+        path: stage/subs-rs-gui
+      - type: file
+        path: stage/ffmpeg
+      - type: file
+        path: io.github.alexandre_k.SubtitleGenerator.desktop
+      - type: file
+        path: io.github.alexandre_k.SubtitleGenerator.metainfo.xml
+      - type: file
+        path: ../linux/subs-rs.svg

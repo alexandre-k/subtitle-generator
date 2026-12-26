@@ -195,6 +195,7 @@
             <span>Ready</span>
           </span>
           <span id="review-filename" class="review-filename">subtitles</span>
+          <span id="review-saved-path" class="review-saved-path" hidden></span>
         </div>
 
         <div class="review-actions">
@@ -350,7 +351,7 @@
             <label for="dlg-reading-speed">Subtitle Reading Speed</label>
             <select id="dlg-reading-speed">
               <option value="comfortable">Comfortable (6.0 chars/sec · 18 chars/line)</option>
-              <option value="standard">Standard (8.0 chars/sec · 24 chars/line)</option>
+              <option value="standard" selected>Standard (8.0 chars/sec · 24 chars/line)</option>
               <option value="latin">Relaxed / Latin (15.0 chars/sec · 36 chars/line)</option>
               <option value="full">Keep full translation (Skip shortening)</option>
             </select>
@@ -399,6 +400,37 @@
       <div class="dialog-footer">
         <button id="reset-defaults-btn" type="button" class="btn-quiet">Reset to defaults</button>
         <button id="done-settings-btn" type="button" class="btn-primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOCAL FILE PICKER DIALOG -->
+  <div id="fs-dialog" class="modal-backdrop" hidden>
+    <div role="dialog" aria-modal="true" aria-labelledby="fs-dialog-title" class="modal-card modal-lg">
+      <div class="dialog-header">
+        <div>
+          <h2 id="fs-dialog-title" class="modal-title">Choose a video, audio, or subtitle file</h2>
+          <p class="dialog-subtitle">Subtitles are saved automatically in the same folder as your video.</p>
+        </div>
+        <button id="close-fs-btn" type="button" class="btn-icon" aria-label="Close file browser">
+          <svg class="icon icon-md" viewBox="0 0 24 24" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="fs-toolbar">
+        <button id="fs-up-btn" type="button" class="btn-quiet" disabled>Up</button>
+        <button id="fs-home-btn" type="button" class="btn-quiet">Home</button>
+        <span id="fs-current-path" class="fs-current-path">—</span>
+      </div>
+
+      <div id="fs-list" class="fs-list" role="listbox" aria-label="Files and folders"></div>
+
+      <div class="dialog-footer">
+        <span></span>
+        <button id="cancel-fs-btn" type="button" class="btn-quiet">Cancel</button>
       </div>
     </div>
   </div>

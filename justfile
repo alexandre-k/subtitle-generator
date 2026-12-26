@@ -74,6 +74,14 @@ gui-geek:
     cargo build --release --manifest-path gui/Cargo.toml --features geek
     cp gui/target/release/subs-rs-gui "{{bin}}/subs-rs-gui-geek"
 
+# Build a self-contained Linux AppImage (requires release binaries)
+appimage:
+    ./packaging/linux/build-appimage.sh
+
+# Build a single-file Linux Flatpak bundle (requires flatpak, flatpak-builder, and release binaries)
+flatpak:
+    ./packaging/flatpak/build-flatpak.sh
+
 # Check ffmpeg and Dolby Digital Plus (eac3) support
 check-ffmpeg:
     #!/usr/bin/env bash

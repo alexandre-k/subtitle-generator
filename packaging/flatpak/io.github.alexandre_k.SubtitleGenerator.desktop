@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=SubMaker (subs-rs)
+GenericName=Subtitle Generator
+Comment=Generate and translate video subtitles locally with Whisper and LLMs
+Exec=subs-rs-gui
+Icon=io.github.alexandre_k.SubtitleGenerator
+Terminal=false
+Categories=AudioVideo;Video;Utility;
+Keywords=subtitle;srt;whisper;transcription;translation;
+StartupNotify=true

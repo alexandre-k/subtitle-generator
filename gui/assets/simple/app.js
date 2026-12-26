@@ -85,7 +85,7 @@
     detectSpeakers: true,
     whisperModel: "ggml-large-v3-turbo-q5_0.bin",
     llmModel: "auto",
-    speedPreset: "comfortable",
+    speedPreset: "standard",
     hfToken: "",
     speakerStyle: "dashes",
   };
@@ -94,8 +94,14 @@
     view: "home",
     settings: { ...DEFAULT_SETTINGS },
     defaultLlmUrl: "http://127.0.0.1:9931/v1",
+    homeDir: "",
+    workspaceDir: "",
+    fsCurrent: "",
+    fsParent: null,
     media: null,
     cues: [],
+    outputSrtPath: null,
+    sourceSrtPath: null,
     subView: "both",
     uploading: false,
     pipelineRunning: false,
@@ -131,7 +137,7 @@
   }
 
   function currentSpeedConfig() {
-    const preset = SPEED_PRESETS[state.settings.speedPreset] || SPEED_PRESETS.comfortable;
+    const preset = SPEED_PRESETS[state.settings.speedPreset] || SPEED_PRESETS.standard;
     return preset;
   }
 
@@ -294,9 +300,105 @@
 
   function clearSelectedFile() {
     state.media = null;
+    state.outputSrtPath = null;
+    state.sourceSrtPath = null;
     $("upload-status").hidden = true;
     $("upload-status").textContent = "";
     renderSelectedFile();
+  }
+
+  function fmtBytes(bytes) {
+    if (!bytes) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  async function probePath(path) {
+    state.uploading = true;
+    const status = $("upload-status");
+    status.hidden = false;
+    status.textContent = `Loading ${path.split(/[\\/]/).pop()}…`;
+    updateCreateButton();
+    try {
+      const data = await apiJson("/api/media/probe", {
+        method: "POST",
+        body: JSON.stringify({ path, cps: effectiveCps() }),
+      });
+      state.media = data;
+      if (data.is_srt && Array.isArray(data.initial_cues)) {
+        state.cues = data.initial_cues;
+      }
+      status.hidden = true;
+      status.textContent = "";
+      renderSelectedFile();
+    } catch (e) {
+      status.hidden = true;
+      status.textContent = "";
+      toast(`Could not load file: ${e.message}`, "error");
+    } finally {
+      state.uploading = false;
+      updateCreateButton();
+    }
+  }
+
+  async function browseFs(path) {
+    try {
+      const res = await apiJson(
+        `/api/fs/list?path=${encodeURIComponent(path || "")}&filter=media`
+      );
+      state.fsCurrent = res.current;
+      state.fsParent = res.parent;
+      $("fs-current-path").textContent = res.current;
+      $("fs-up-btn").disabled = !res.parent;
+
+      const list = $("fs-list");
+      if (!res.entries || res.entries.length === 0) {
+        list.innerHTML = '<div class="fs-empty">No video, audio, or subtitle files in this folder.</div>';
+        return;
+      }
+      list.innerHTML = res.entries
+        .map((e) => {
+          const kindLabel = e.is_dir ? "DIR" : e.kind.toUpperCase().slice(0, 3);
+          const kindCls = e.is_dir ? "is-dir" : e.kind === "srt" ? "is-srt" : "";
+          const size = e.is_dir ? "" : fmtBytes(e.size);
+          return `
+            <button type="button" class="fs-item" data-fs-path="${escapeHtml(e.path)}" data-fs-dir="${e.is_dir}">
+              <span class="fs-item-left">
+                <span class="fs-item-kind ${kindCls}">${kindLabel}</span>
+                <span class="fs-item-name">${escapeHtml(e.name)}</span>
+              </span>
+              <span class="fs-item-size">${size}</span>
+            </button>
+          `;
+        })
+        .join("");
+
+      list.querySelectorAll(".fs-item").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const p = btn.getAttribute("data-fs-path");
+          const isDir = btn.getAttribute("data-fs-dir") === "true";
+          if (isDir) {
+            await browseFs(p);
+          } else {
+            closeFsDialog();
+            await probePath(p);
+          }
+        });
+      });
+    } catch (e) {
+      toast(`Could not open folder: ${e.message}`, "error");
+    }
+  }
+
+  async function openFsDialog() {
+    $("fs-dialog").hidden = false;
+    await browseFs(state.fsCurrent || state.homeDir || state.workspaceDir || "~");
+  }
+
+  function closeFsDialog() {
+    $("fs-dialog").hidden = true;
   }
 
   async function uploadFile(file) {
@@ -570,11 +672,22 @@
     });
   }
 
-  function openReview(filename) {
+  function openReview(filename, savedPath) {
     if (filename) {
       $("review-filename").textContent = filename;
     } else if (state.media) {
       $("review-filename").textContent = state.media.filename;
+    }
+    const pathToShow = savedPath || state.outputSrtPath || state.sourceSrtPath;
+    const savedEl = $("review-saved-path");
+    if (savedEl) {
+      if (pathToShow) {
+        savedEl.textContent = `Saved to ${pathToShow}`;
+        savedEl.hidden = false;
+      } else {
+        savedEl.textContent = "";
+        savedEl.hidden = true;
+      }
     }
     state.subView = hasAnyTranslation() ? "both" : "original";
     applySubViewTabState();
@@ -779,7 +892,9 @@
           applyPipelineState(msg.state);
         } else if (msg.type === "subtitles_ready") {
           state.cues = msg.cues || [];
-          openReview();
+          state.outputSrtPath = msg.output_srt_path || null;
+          state.sourceSrtPath = msg.source_srt_path || null;
+          openReview(null, state.outputSrtPath || state.sourceSrtPath);
         }
       } catch {
         // ignore malformed events
@@ -857,7 +972,18 @@
     // Dropzone & file chooser
     const dz = $("dropzone-card");
     const fi = $("file-input");
-    $("choose-file-btn").addEventListener("click", () => fi.click());
+    $("choose-file-btn").addEventListener("click", openFsDialog);
+    $("close-fs-btn").addEventListener("click", closeFsDialog);
+    $("cancel-fs-btn").addEventListener("click", closeFsDialog);
+    $("fs-dialog").addEventListener("click", (e) => {
+      if (e.target === $("fs-dialog")) closeFsDialog();
+    });
+    $("fs-up-btn").addEventListener("click", () => {
+      if (state.fsParent) browseFs(state.fsParent);
+    });
+    $("fs-home-btn").addEventListener("click", () => {
+      browseFs(state.homeDir || "~");
+    });
     $("clear-file-btn").addEventListener("click", (e) => {
       e.stopPropagation();
       clearSelectedFile();
@@ -926,7 +1052,8 @@
     // Escape closes dialogs
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Escape") return;
-      if (!$("settings-dialog").hidden) closeSettings();
+      if (!$("fs-dialog").hidden) closeFsDialog();
+      else if (!$("settings-dialog").hidden) closeSettings();
       else if (!$("first-use-dialog").hidden) dismissWelcome();
     });
   }
@@ -947,6 +1074,12 @@
       if (health.default_llm_url) {
         state.defaultLlmUrl = health.default_llm_url;
       }
+      if (health.home_dir) {
+        state.homeDir = health.home_dir;
+      }
+      if (health.workspace_dir) {
+        state.workspaceDir = health.workspace_dir;
+      }
       if (pipeStatus && pipeStatus.status === "running") {
         $("proc-filename").textContent =
           (health.subtitles && health.subtitles.media_path
@@ -960,11 +1093,13 @@
         health.subtitles.cues.length > 0
       ) {
         state.cues = health.subtitles.cues;
+        state.outputSrtPath = health.subtitles.output_srt_path || null;
+        state.sourceSrtPath = health.subtitles.source_srt_path || null;
         const name = health.subtitles.media_path
           ? health.subtitles.media_path.split("/").pop()
           : "subtitles";
         if (health.subtitles.output_srt_path) {
-          openReview(name);
+          openReview(name, health.subtitles.output_srt_path);
         }
       }
     } catch {

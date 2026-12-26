@@ -70,9 +70,11 @@ jobs:
           dir="${{ matrix.archive }}"
           mkdir -p "$dir"
           cp "target/release/subs-rs$exe" "gui/target/release/subs-rs-gui$exe" "$dir/"
+          python3 packaging/fetch_ffmpeg.py "$dir/ffmpeg$exe"
           cp README.md HOWTO.md "$dir/"
           [[ -f LICENSE ]] && cp LICENSE "$dir/"
           if [[ "$RUNNER_OS" == Windows ]]; then
+            printf '@echo off\r\nstart "" "%%~dp0subs-rs-gui.exe"\r\n' > "$dir/Start SubMaker.bat"
             7z a -tzip "$dir.zip" "$dir" > /dev/null
             echo "ASSET=$dir.zip" >> "$GITHUB_ENV"
           else
@@ -87,15 +89,58 @@ jobs:
           [[ "$RUNNER_OS" == Windows ]] && exe=".exe"
           "${{ matrix.archive }}/subs-rs$exe" --help > /dev/null
           "${{ matrix.archive }}/subs-rs-gui$exe" --help > /dev/null
+      - name: Build Linux AppImage
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          ./packaging/linux/build-appimage.sh \
+            --ffmpeg "${{ matrix.archive }}/ffmpeg" \
+            --out "subs-rs-linux-x86_64.AppImage"
+          ./subs-rs-linux-x86_64.AppImage --appimage-extract-and-run --cli --help > /dev/null
+      - name: Build Linux Flatpak bundle
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y flatpak flatpak-builder
+          ./packaging/flatpak/build-flatpak.sh \
+            --ffmpeg "${{ matrix.archive }}/ffmpeg" \
+            --out "subs-rs-linux-x86_64.flatpak"
+      - name: Build macOS DMG
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          ./packaging/macos/build-dmg.sh \
+            --ffmpeg "${{ matrix.archive }}/ffmpeg" \
+            --out "subs-rs-macos-arm64.dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.archive }}
           path: ${{ env.ASSET }}
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: subs-rs-linux-x86_64.AppImage
+          path: subs-rs-linux-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: subs-rs-linux-x86_64.flatpak
+          path: subs-rs-linux-x86_64.flatpak
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: subs-rs-macos-arm64.dmg
+          path: subs-rs-macos-arm64.dmg
       - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.ASSET }}
+          fail_on_unmatched_files: false
+          files: |
+            ${{ env.ASSET }}
+            subs-rs-linux-x86_64.AppImage
+            subs-rs-linux-x86_64.flatpak
+            subs-rs-macos-arm64.dmg
 
   # Optional NVIDIA CUDA build for Linux. It needs the CUDA runtime and cuBLAS (CUDA 12) on the
   # user's machine, so the Vulkan archive stays the default; a failure here does not stop a release.

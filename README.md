@@ -69,14 +69,17 @@ Export translated, bilingual, or source-only tracks as **SubRip (`.srt`)**, **St
 
 Each [release](https://github.com/alexandre-k/subtitle-generator/releases) has ready-made archives with both `subs-rs` and `subs-rs-gui`:
 
-| Archive | GPU backend |
+| Archive / Package | Platform & GPU backend |
 |---|---|
-| `subs-rs-linux-x86_64.tar.gz` | Vulkan (NVIDIA, AMD, Intel; CPU without a GPU). Needs the Vulkan loader (`libvulkan1`), which desktop distributions install with the GPU driver. |
-| `subs-rs-linux-x86_64-cuda.tar.gz` | CUDA, when available. Needs the NVIDIA driver plus the CUDA 12 runtime and cuBLAS. |
-| `subs-rs-macos-arm64.tar.gz` | Metal (Apple Silicon) |
-| `subs-rs-windows-x86_64.zip` | Vulkan (`vulkan-1.dll` comes with current GPU drivers) |
+| `subs-rs-linux-x86_64.AppImage` | **Linux (easiest)**: single-file portable app with `subs-rs`, `subs-rs-gui`, `ffmpeg`, and Vulkan (`chmod +x` and double-click or run `./subs-rs-linux-x86_64.AppImage`) |
+| `subs-rs-linux-x86_64.flatpak` | **Linux (Flatpak)**: single-file Flatpak bundle (`flatpak install --user subs-rs-linux-x86_64.flatpak`, then `flatpak run io.github.alexandre_k.SubtitleGenerator`) |
+| `subs-rs-linux-x86_64.tar.gz` | Linux archive with Vulkan (NVIDIA, AMD, Intel; CPU without a GPU) + `ffmpeg`. |
+| `subs-rs-linux-x86_64-cuda.tar.gz` | Linux archive with CUDA, when available. Needs the NVIDIA driver plus the CUDA 12 runtime and cuBLAS. |
+| `subs-rs-macos-arm64.dmg` | **macOS (Apple Silicon, easiest)**: drag `SubMaker.app` to Applications (Metal GPU + `ffmpeg` included) |
+| `subs-rs-macos-arm64.tar.gz` | macOS Apple Silicon CLI/GUI archive (Metal + `ffmpeg`) |
+| `subs-rs-windows-x86_64.zip` | **Windows**: unpack and double-click `subs-rs-gui.exe` or `Start SubMaker.bat` (Vulkan + `ffmpeg.exe` included) |
 
-Unpack it and run `subs-rs movie.mkv` or `subs-rs-gui`. Nothing else has to be installed first: see [First run](#first-run-models-ffmpeg-and-diarization-download-themselves). The `Release` workflow (`.github/workflows/release.yml`) builds these archives for every `v*` tag.
+Unpack it and run `subs-rs movie.mkv` or `subs-rs-gui` (or launch the AppImage / Flatpak / macOS app). Nothing else has to be installed first: Whisper/VAD models and optional diarization environments download on first use (see [First run](#first-run-models-ffmpeg-and-diarization-download-themselves)). The `Release` workflow (`.github/workflows/release.yml`) builds all packages for every `v*` tag (and on manual `workflow_dispatch`).
 
 ### Containerized CUDA Setup (Linux)
 
