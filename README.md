@@ -2,7 +2,7 @@
 
 # SubMaker
 
-**Local GPU-accelerated subtitle generation, speaker diarization, and LLM movie translation — in one fast Rust CLI and dark-mode desktop studio.**
+**Local GPU-accelerated subtitle generation, speaker diarization, and LLM movie translation — in one fast Rust CLI and clean desktop studio.**
 
 [![CI](https://github.com/alexandre-k/subtitle-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/alexandre-k/subtitle-generator/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/alexandre-k/subtitle-generator?display_name=tag)](https://github.com/alexandre-k/subtitle-generator/releases)
@@ -15,7 +15,7 @@
 
 Turn any video, audio file, or existing `.srt` into properly timed, readable subtitles locally using [`whisper.cpp`](https://github.com/ggerganov/whisper.cpp) (`whisper-rs 0.16`) on **NVIDIA CUDA**, **Apple Silicon Metal**, **Vulkan**, or **CPU**. Pair it with any OpenAI-compatible LLM server (such as `llama-swap`) to translate and condense subtitles to comfortable movie reading speeds — even on a **4 GB VRAM laptop GPU**.
 
-![SubMaker Studio Workspace](./docs/images/studio-workspace.png)
+![SubMaker Side-by-Side Subtitle Workspace](./docs/images/submaker-workspace.png)
 
 ---
 
@@ -76,20 +76,15 @@ You don't need to hunt down models, `ffmpeg`, or Python environments beforehand.
 
 SubMaker Studio (`subs-rs-gui`) is a standalone Rust web server with embedded HTML/CSS/JS — zero external CDN requests and no GTK/WebKit dev headers required. By default it launches the streamlined **SubMaker** UI; pass `--geek` (or build with `--features geek`) for the full **SubMaker Studio** interface.
 
-### Workspace — Configure, Monitor & Inspect Side-by-Side
-Drag and drop a video, audio, or `.srt` file, tune Whisper / Diarization / Translation settings, watch all 6 pipeline steps and VRAM handoffs live, and edit source/translated cues inline with real-time reading-speed (`cps`) badges.
+### Workspace — Side-by-Side Subtitle Review & Export
+Load any video, audio, or `.srt` file, switch between **Side by side**, **Translation only**, or **Original only** views, search lines in real time, edit cues inline, and download `.srt` subtitles directly.
 
-![SubMaker Studio Workspace](./docs/images/studio-workspace.png)
+![SubMaker Side-by-Side Subtitle Workspace](./docs/images/submaker-workspace.png)
 
-### Models & VRAM — Hardware Telemetry & Local Model Registry
-Monitor live GPU VRAM headroom, configure sequential handoff policy (`--no-unload-llm`, `--pause-llm`, `--unload-llm-after`), cap Whisper CPU threads for thermals, manage Whisper GGML models, and load or unload `llama-swap` models.
+### Settings — Models, Reading Speed, Diarization & GPU Status
+Toggle light/dark appearance, pick your Whisper speech recognition and `llama-swap` translation models, tune subtitle reading speed (`chars/sec` & `chars/line`), choose dialogue dashes (`- `) or `[S1]` speaker tags, and monitor local GPU readiness.
 
-![SubMaker Studio Models and VRAM Settings](./docs/images/studio-models-vram.png)
-
-### Export & Format Options — Multi-Format Subtitle Output
-Export translated, bilingual, or source-only tracks as **SubRip (`.srt`)**, **Styled SSA (`.ass`)**, **WebVTT (`.vtt`)**, or **Plain Transcript (`.txt`)** with UTF-8, UTF-8 BOM, or Shift-JIS encoding and LF/CRLF line endings.
-
-![SubMaker Studio Export and Format Options Modal](./docs/images/studio-export-modal.png)
+![SubMaker Settings Modal](./docs/images/submaker-settings.png)
 
 ---
 
