@@ -1,6 +1,6 @@
 <div align="center">
 
-# subs-rs
+# SubMaker
 
 **Local GPU-accelerated subtitle generation, speaker diarization, and LLM movie translation — in one fast Rust CLI and dark-mode desktop studio.**
 
@@ -9,17 +9,17 @@
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey.svg)](#download--install)
 
-[Quick Start](#quick-start) · [Features](#why-subs-rs) · [Studio GUI](#subs-rs-studio) · [CLI Recipes](#cli-usage-recipes) · [Developers](#for-developers) · [FAQ](#faq--common-gotchas)
+[Quick Start](#quick-start) · [Features](#why-submaker) · [Studio GUI](#submaker-studio) · [CLI Recipes](#cli-usage-recipes) · [Developers](#for-developers) · [FAQ](#faq--common-gotchas)
 
 </div>
 
 Turn any video, audio file, or existing `.srt` into properly timed, readable subtitles locally using [`whisper.cpp`](https://github.com/ggerganov/whisper.cpp) (`whisper-rs 0.16`) on **NVIDIA CUDA**, **Apple Silicon Metal**, **Vulkan**, or **CPU**. Pair it with any OpenAI-compatible LLM server (such as `llama-swap`) to translate and condense subtitles to comfortable movie reading speeds — even on a **4 GB VRAM laptop GPU**.
 
-![subs-rs Studio Workspace](./docs/images/studio-workspace.png)
+![SubMaker Studio Workspace](./docs/images/studio-workspace.png)
 
 ---
 
-## Why subs-rs?
+## Why SubMaker?
 
 - **100% Local & Private** — Your movies, audio tracks, and transcripts never leave your machine.
 - **Built for 4 GB+ GPUs** — Automatic cross-process GPU locking (`flock`) and synchronous `llama-swap` unload/handoff keep Whisper CUDA, the diarizer, and local LLMs from colliding with OOM errors.
@@ -62,7 +62,7 @@ subs-rs-gui
 
 ### Zero-Setup First Run
 
-You don't need to hunt down models, `ffmpeg`, or Python environments beforehand. On first run, `subs-rs` fetches only what is missing (with progress in the terminal or GUI log):
+You don't need to hunt down models, `ffmpeg`, or Python environments beforehand. On first run, SubMaker fetches only what is missing (with progress in the terminal or GUI log):
 
 - **Whisper & VAD models** — `ggml-large-v3-turbo-q5_0.bin` (~550 MB, fits in 4 GB VRAM) and `ggml-silero-v6.2.0.bin` (~1 MB) cached in `~/.cache/whisper-cpp` (Linux), `~/Library/Caches/whisper-cpp` (macOS), or `%LOCALAPPDATA%\whisper-cpp` (Windows).
 - **`ffmpeg`** — Uses `ffmpeg` from `PATH` if it supports `eac3` (Dolby Digital Plus); otherwise downloads a static build from PyPI's `imageio-ffmpeg` wheel (~70 MB, SHA-256 verified). Override with `SUBS_RS_FFMPEG`.
@@ -72,24 +72,24 @@ You don't need to hunt down models, `ffmpeg`, or Python environments beforehand.
 
 ---
 
-## `subs-rs` Studio
+## SubMaker Studio
 
-`subs-rs-gui` is a standalone Rust web server with embedded HTML/CSS/JS — zero external CDN requests and no GTK/WebKit dev headers required. By default it launches the streamlined **SubMaker** UI; pass `--geek` (or build with `--features geek`) for the full **subs-rs Studio** interface.
+SubMaker Studio (`subs-rs-gui`) is a standalone Rust web server with embedded HTML/CSS/JS — zero external CDN requests and no GTK/WebKit dev headers required. By default it launches the streamlined **SubMaker** UI; pass `--geek` (or build with `--features geek`) for the full **SubMaker Studio** interface.
 
 ### Workspace — Configure, Monitor & Inspect Side-by-Side
 Drag and drop a video, audio, or `.srt` file, tune Whisper / Diarization / Translation settings, watch all 6 pipeline steps and VRAM handoffs live, and edit source/translated cues inline with real-time reading-speed (`cps`) badges.
 
-![subs-rs Studio Workspace](./docs/images/studio-workspace.png)
+![SubMaker Studio Workspace](./docs/images/studio-workspace.png)
 
 ### Models & VRAM — Hardware Telemetry & Local Model Registry
 Monitor live GPU VRAM headroom, configure sequential handoff policy (`--no-unload-llm`, `--pause-llm`, `--unload-llm-after`), cap Whisper CPU threads for thermals, manage Whisper GGML models, and load or unload `llama-swap` models.
 
-![subs-rs Studio Models and VRAM Settings](./docs/images/studio-models-vram.png)
+![SubMaker Studio Models and VRAM Settings](./docs/images/studio-models-vram.png)
 
 ### Export & Format Options — Multi-Format Subtitle Output
 Export translated, bilingual, or source-only tracks as **SubRip (`.srt`)**, **Styled SSA (`.ass`)**, **WebVTT (`.vtt`)**, or **Plain Transcript (`.txt`)** with UTF-8, UTF-8 BOM, or Shift-JIS encoding and LF/CRLF line endings.
 
-![subs-rs Studio Export and Format Options Modal](./docs/images/studio-export-modal.png)
+![SubMaker Studio Export and Format Options Modal](./docs/images/studio-export-modal.png)
 
 ---
 
@@ -318,7 +318,7 @@ cargo build --release --features metal   # Apple Silicon / macOS Metal
 
 # Studio GUI (separate crate in gui/)
 cargo build --release --manifest-path gui/Cargo.toml                  # SubMaker UI (default)
-cargo build --release --manifest-path gui/Cargo.toml --features geek  # Full subs-rs Studio UI
+cargo build --release --manifest-path gui/Cargo.toml --features geek  # Full SubMaker Studio UI
 ```
 
 #### Using `just` or `setup.sh`
@@ -355,7 +355,7 @@ Contributions are welcome! Before opening a PR:
 ## FAQ & Common Gotchas
 
 <details>
-<summary><strong>If I already created <code>movie.srt</code>, does <code>subs-rs</code> skip Whisper when translating?</strong></summary>
+<summary><strong>If I already created <code>movie.srt</code>, does SubMaker skip Whisper when translating?</strong></summary>
 
 - **Pass the `.srt` file** (`subs-rs movie.srt --to ja`) → **Yes**, skips `ffmpeg` and Whisper completely and writes `movie.ja.srt`.
 - **Pass the video file** (`subs-rs movie.mp4 --to ja`) → **No**, re-runs Whisper (overwriting `movie.srt`) before translating to `movie.ja.srt`.
@@ -383,7 +383,7 @@ subs-rs "/path/with spaces/movie.mp4"
 <details>
 <summary><strong><code>ffmpeg</code> reports <code>no decoder found for: eac3</code></strong></summary>
 
-Fedora's default `ffmpeg-free` omits the Dolby Digital Plus (`eac3`) decoder. `subs-rs` automatically downloads a static `ffmpeg` with full codecs on first run; if using `--offline` or your system `ffmpeg`, enable RPM Fusion Free and install `libavcodec-freeworld`:
+Fedora's default `ffmpeg-free` omits the Dolby Digital Plus (`eac3`) decoder. SubMaker automatically downloads a static `ffmpeg` with full codecs on first run; if using `--offline` or your system `ffmpeg`, enable RPM Fusion Free and install `libavcodec-freeworld`:
 - **Fedora Atomic (`rpm-ostree`):** `rpm-ostree install libavcodec-freeworld && systemctl reboot`
 - **Fedora / toolbox (`dnf`):** `sudo dnf install libavcodec-freeworld` (with RPM Fusion Free enabled)
 
@@ -392,7 +392,7 @@ Fedora's default `ffmpeg-free` omits the Dolby Digital Plus (`eac3`) decoder. `s
 <details>
 <summary><strong>How do I keep my laptop cool on GPU runs?</strong></summary>
 
-- `subs-rs` defaults to **4 CPU threads on GPU** (use `-t 2` for even lower heat).
+- SubMaker defaults to **4 CPU threads on GPU** (use `-t 2` for even lower heat).
 - Pick `llama-swap` models that fit 100% in 4 GB VRAM: `hy-mt2-1.8b-q4_k_m` (~1.2 GB), `qwen3.5-2b-q4_k_m` (~1.3 GB), `plamo3-2b` (~1.8 GB), `qwen3.5-4b-q4_k_m` (~2.7 GB), `gemma-4-e2b-it-q4_k_m` (~3.1 GB).
 - Optionally run `powerprofilesctl set power-saver` during long encodes.
 
@@ -407,7 +407,7 @@ Fedora's default `ffmpeg-free` omits the Dolby Digital Plus (`eac3`) decoder. `s
 - [HOWTO.md](./HOWTO.md) — Streaming, token-free RTTM speaker diarization (`nemotron` / `diarizen` / `sherpa-onnx` / `pyannote`), and 1-pass / 2-pass command recipes.
 - [AGENTS.md](./AGENTS.md) — Coding, multi-language, and testing guidelines for contributors and coding agents.
 - [docs/gpu_vram_coordination.md](./docs/gpu_vram_coordination.md) — Automated GPU VRAM locking and `llama-swap` / `llm tui` coordination.
-- [design/subs_rs_design_system.md](./design/subs_rs_design_system.md) — Design system and tokens for `subs-rs Studio`.
+- [design/subs_rs_design_system.md](./design/subs_rs_design_system.md) — Design system and tokens for SubMaker Studio.
 
 ## License
 
