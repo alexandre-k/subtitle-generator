@@ -1,6 +1,6 @@
-# Build standalone subs-rs + subs-rs-gui archives and attach them to the GitHub release of a
-# version tag (v*). Run it by hand (Actions > Release > Run workflow) to build the archives as
-# workflow artifacts without making a release.
+# Build standalone subs-rs + subs-rs-gui packages and publish them to a GitHub Release.
+# Triggers on any `v*` tag push, or manually via Actions > Release > Run workflow
+# (creates a release by default using the provided tag or `v<Cargo.toml version>`).
 #
 # Nothing here is tied to one machine: no Distrobox, no nvidia_uvm, no single CUDA architecture.
 # At run time the binaries download what they miss (Whisper/VAD models, a static ffmpeg, uv and
@@ -11,6 +11,16 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0); leave empty to use v<Cargo.toml version>"
+        required: false
+        default: ""
+      create_release:
+        description: "Create/update a GitHub Release with the packaged apps"
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -131,16 +141,6 @@ jobs:
         with:
           name: subs-rs-macos-arm64.dmg
           path: subs-rs-macos-arm64.dmg
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          fail_on_unmatched_files: false
-          files: |
-            ${{ env.ASSET }}
-            subs-rs-linux-x86_64.AppImage
-            subs-rs-linux-x86_64.flatpak
-            subs-rs-macos-arm64.dmg
 
   # Optional NVIDIA CUDA build for Linux. It needs the CUDA runtime and cuBLAS (CUDA 12) on the
   # user's machine, so the Vulkan archive stays the default; a failure here does not stop a release.
@@ -176,8 +176,37 @@ jobs:
         with:
           name: subs-rs-linux-x86_64-cuda
           path: subs-rs-linux-x86_64-cuda.tar.gz
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
+
+  release:
+    name: Publish GitHub Release
+    needs: [build, build-cuda]
+    if: ${{ !cancelled() && needs.build.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || inputs.create_release) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            tag="${{ github.ref_name }}"
+          elif [[ -n "${{ inputs.tag }}" ]]; then
+            tag="${{ inputs.tag }}"
+          else
+            version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
+            tag="v${version}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Download all packaged artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: List release assets
+        run: ls -lh release-assets
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: subs-rs-linux-x86_64-cuda.tar.gz
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: release-assets/*
